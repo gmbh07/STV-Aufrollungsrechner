@@ -12,6 +12,11 @@ Kontrolle gegen die Listensumme im PDF) ist für beide gleich.
 
 ## Installation auf Proxmox (Ubuntu-VM)
 
+Ein einziger Aufruf auf dem Proxmox-Host erstellt die **komplette, lauffähige VM**: Ubuntu-Image
+laden, VM anlegen (`qm create`), Disk importieren, cloud-init einrichten, VM starten, darin das
+Tool samt Windows-Freigaben installieren und warten, bis die Weboberfläche erreichbar ist.
+Vorher muss keine VM angelegt werden.
+
 1. Installer bauen (einmalig, auf einem Linux-Rechner oder direkt am Proxmox-Host):
 
    ```bash

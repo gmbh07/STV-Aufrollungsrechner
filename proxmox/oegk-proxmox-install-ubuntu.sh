@@ -117,6 +117,13 @@ if [[ -n ${SSH_KEY_FILE:-} ]]; then
 fi
 
 echo
+echo "  Dieses Script erstellt die komplette VM auf diesem Proxmox-Host:"
+echo "    1. Ubuntu-$UB_VER-Cloud-Image laden und Prüfsumme kontrollieren"
+echo "    2. neue VM anlegen (qm create, Disk importieren und vergrößern)"
+echo "    3. cloud-init einrichten (Benutzer, Netzwerk, Programmpaket)"
+echo "    4. VM starten – darin werden Ubuntu aktualisiert und das Tool samt Freigaben installiert"
+echo "    5. warten, bis die Weboberfläche antwortet, und Zugangsdaten anzeigen"
+echo
 echo "  VM $VMID ($VM_NAME): $CORES Kerne, ${MEMORY} MB RAM, $DISK_SIZE auf $STORAGE"
 echo "  Netz: $BRIDGE${VLAN:+ VLAN $VLAN}, IP $IP${GW:+, GW $GW}   ·   Ubuntu $UB_VER ($UBUNTU)"
 echo

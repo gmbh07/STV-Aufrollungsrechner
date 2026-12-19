@@ -482,6 +482,100 @@ def _titel(stem: str) -> str:
     return stem.replace("_", " ")
 
 
+# ---------------------------------------------------------------- Neue Abrechnung / frühere Abrechnungen
+ABLAGE = {"archiv": "abgeschlossen", "papierkorb": "papierkorb"}
+PAPIERKORB_TAGE = int(os.environ.get("OEGK_PAPIERKORB_TAGE", "30"))
+_ARBEITSDATEN = ("archiv", "auswertungen", "bereits_verrechnet.json", "korrekturen.json")
+
+
+def _hat_daten() -> bool:
+    return any(p.is_file() for p in d("archiv").rglob("*.pdf")) or bool(auswertungen())
+
+
+def neue_abrechnung(archivieren: bool = True) -> Optional[str]:
+    """Aktuelle Abrechnung beiseitelegen und mit leerem Stand neu beginnen.
+    archivieren=True  -> „Frühere Abrechnungen“ (dauerhaft, wiederherstellbar)
+    archivieren=False -> Papierkorb (PAPIERKORB_TAGE lang wiederherstellbar, danach gelöscht)
+    Es wird nichts sofort gelöscht."""
+    with LOCK:
+        if not _hat_daten():
+            return None
+        alle_monate = sorted({m for k in listen() for m in monate(k)}, key=month_key)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        label = alle_monate[-1].replace(".", "-") if alle_monate else "leer"
+        ziel = d(ABLAGE["archiv" if archivieren else "papierkorb"]) / f"{stamp}_{label}"
+        ziel.mkdir(parents=True)
+        for name in _ARBEITSDATEN:
+            src = DATA_DIR / name
+            if src.exists():
+                shutil.move(str(src), str(ziel / name))
+        (ziel / "info.json").write_text(json.dumps({
+            "erstellt": datetime.now().isoformat(timespec="seconds"), "monate": alle_monate,
+            "archiviert": archivieren}, ensure_ascii=False, indent=1), encoding="utf-8")
+        d("archiv"), d("auswertungen")
+        LETZTE_EINGANG.clear()
+        log.info("Neue Abrechnung begonnen – bisherige nach %s", ziel)
+        return ziel.name
+
+
+def fruehere(art: str = "archiv") -> list[dict]:
+    out = []
+    base = d(ABLAGE[art])
+    for p in sorted(base.iterdir(), reverse=True):
+        if not p.is_dir():
+            continue
+        try:
+            info = json.loads((p / "info.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            info = {}
+        dateien = sorted(x.name for x in (p / "auswertungen").glob("*.*") if x.suffix in (".xlsx", ".pdf")) \
+            if (p / "auswertungen").is_dir() else []
+        berichte = {}
+        for n in dateien:
+            stem, suf = n.rsplit(".", 1)
+            berichte.setdefault(stem, {"titel": _titel(stem), "xlsx": None, "pdf": None})[suf] = n
+        out.append({"name": p.name, "erstellt": info.get("erstellt", ""), "monate": info.get("monate", []),
+                    "berichte": list(berichte.values()),
+                    "belege": sum(1 for _ in (p / "archiv").rglob("*.pdf")) if (p / "archiv").is_dir() else 0})
+    return out
+
+
+def ablage_pfad(art: str, name: str) -> Optional[Path]:
+    if art not in ABLAGE or not re.fullmatch(r"[\w.-]+", name):
+        return None
+    p = DATA_DIR / ABLAGE[art] / name
+    return p if p.is_dir() else None
+
+
+def wiederherstellen(art: str, name: str) -> bool:
+    """Frühere Abrechnung wieder zur aktuellen machen (die aktuelle wird vorher archiviert)."""
+    with LOCK:
+        src = ablage_pfad(art, name)
+        if not src:
+            return False
+        neue_abrechnung(archivieren=True)
+        for n in _ARBEITSDATEN:
+            ziel = DATA_DIR / n
+            if (src / n).exists():
+                if ziel.is_dir():
+                    shutil.rmtree(ziel)        # leer – wurde gerade archiviert
+                elif ziel.exists():
+                    ziel.unlink()
+                shutil.move(str(src / n), str(ziel))
+        shutil.rmtree(src)
+        d("archiv"), d("auswertungen")
+    alle_neu_erzeugen()
+    return True
+
+
+def papierkorb_aufraeumen() -> None:
+    grenze = time.time() - PAPIERKORB_TAGE * 86400
+    for p in d(ABLAGE["papierkorb"]).iterdir():
+        if p.is_dir() and p.stat().st_mtime < grenze:
+            shutil.rmtree(p, ignore_errors=True)
+            log.info("Papierkorb: %s gelöscht (älter als %d Tage)", p.name, PAPIERKORB_TAGE)
+
+
 # ---------------------------------------------------------------- Eingangsordner
 def _stabil(p: Path, wartezeit: float = 3.0) -> bool:
     """Datei wird noch geschrieben? (Größe/Zeit seit letzter Änderung)"""

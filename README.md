@@ -143,6 +143,14 @@ DN-Lohnartenliste. Jede Differenz ist ein Fehler und wird je Dienstnehmer mit Hi
 Eine E-Card-Gebühr ist nur im November zulässig; ein Betrag ≠ 0 in einem anderen Monat wird als
 Fehler gemeldet. Einstellbar in `/etc/oegk/oegk.env`: `OEGK_ECARD_ABZIEHEN=1`, `OEGK_ECARD_MONAT=11`.
 
+### Neue Abrechnung
+
+Oben rechts **„＋ Neue Abrechnung“** leert Felder, importierte Listen, Auswertungen, „schon verrechnet“
+und ergänzte Felder für die nächste Abrechnung. Vorher kommt die Abfrage, ob archiviert werden soll:
+**Ja** → dauerhaft unter „Frühere Abrechnungen“ (Excel/PDF abrufbar, wiederherstellbar);
+**Nein** → Papierkorb, nach 30 Tagen gelöscht (`OEGK_PAPIERKORB_TAGE`), bis dahin wiederherstellbar.
+Ablage in der VM: `/srv/oegk/data/abgeschlossen/` bzw. `/srv/oegk/data/papierkorb/`.
+
 ## Update (online und offline)
 
 In der Weboberfläche oben rechts **„Update“** öffnen:

@@ -36,6 +36,8 @@ MAX_UPLOAD = 20 * 1024 * 1024
 
 def render(name: str, **ctx) -> HTMLResponse:
     ctx.setdefault("types", TYPES)
+    ctx.setdefault("hat_daten", store._hat_daten())
+    ctx.setdefault("papierkorb_tage", store.PAPIERKORB_TAGE)
     return HTMLResponse(TPL.get_template(name).render(**ctx))
 
 
@@ -79,6 +81,7 @@ def _uebersicht():
 async def index(request: Request):
     return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
                   eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.offene_felder(),
+                  neu=request.query_params.get("neu"),
                   kontrolle=store.kontrollrechnung())
 
 
@@ -223,6 +226,37 @@ async def download_zip(request: Request):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+async def neue_abrechnung(request: Request):
+    form = await request.form()
+    archivieren = form.get("archivieren") != "nein"
+    name = store.neue_abrechnung(archivieren=archivieren)
+    if name is None:
+        return RedirectResponse("/?neu=leer", 303)
+    return RedirectResponse(f"/?neu={'archiviert' if archivieren else 'papierkorb'}", 303)
+
+
+async def abrechnungen(request: Request):
+    store.papierkorb_aufraeumen()
+    return render("abrechnungen.html", archiv=store.fruehere("archiv"), papierkorb=store.fruehere("papierkorb"),
+                  tage=store.PAPIERKORB_TAGE)
+
+
+async def abrechnung_download(request: Request):
+    base = store.ablage_pfad(request.path_params["art"], request.path_params["name"])
+    datei = Path(request.path_params["datei"]).name
+    p = base / "auswertungen" / datei if base else None
+    if not p or not p.is_file() or p.suffix not in (".pdf", ".xlsx"):
+        return Response("nicht gefunden", 404)
+    mt = "application/pdf" if p.suffix == ".pdf" else \
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return FileResponse(p, media_type=mt, filename=p.name)
+
+
+async def abrechnung_wiederherstellen(request: Request):
+    ok = store.wiederherstellen(request.path_params["art"], request.path_params["name"])
+    return RedirectResponse("/?neu=wiederhergestellt" if ok else "/abrechnungen", 303)
+
+
 async def neu_erzeugen(request: Request):
     store.alle_neu_erzeugen()
     return RedirectResponse("/", 303)
@@ -284,6 +318,10 @@ app = Starlette(
         Route("/monat/{typ}/{konto}/{monat}/verrechnet/{dn}", verrechnet_toggle, methods=["POST"]),
         Route("/korrektur", korrektur, methods=["POST"]),
         Route("/download-alle.zip", download_zip),
+        Route("/neue-abrechnung", neue_abrechnung, methods=["POST"]),
+        Route("/abrechnungen", abrechnungen),
+        Route("/abrechnungen/{art}/{name}/download/{datei}", abrechnung_download),
+        Route("/abrechnungen/{art}/{name}/wiederherstellen", abrechnung_wiederherstellen, methods=["POST"]),
         Route("/download/{name}", download),
         Route("/neu-erzeugen", neu_erzeugen, methods=["POST"]),
         Route("/update", update_seite),

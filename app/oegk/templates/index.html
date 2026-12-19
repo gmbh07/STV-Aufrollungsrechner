@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
+{% if neu %}
+<div class="card" style="border-left:5px solid #2e7d32;padding:12px 18px">
+  {% if neu == 'archiviert' %}✔ Neue Abrechnung begonnen. Die bisherige ist unter <a href="/abrechnungen">Frühere Abrechnungen</a> archiviert.
+  {% elif neu == 'papierkorb' %}✔ Neue Abrechnung begonnen. Die bisherige liegt im <a href="/abrechnungen#papierkorb">Papierkorb</a> und wird nach {{ papierkorb_tage }} Tagen gelöscht.
+  {% elif neu == 'wiederhergestellt' %}✔ Frühere Abrechnung wiederhergestellt.
+  {% else %}✔ Felder geleert.{% endif %}
+</div>
+{% endif %}
 
 <div class="card">
   <h2>Belege importieren</h2>

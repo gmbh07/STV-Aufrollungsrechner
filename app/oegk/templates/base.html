@@ -57,7 +57,35 @@
 </style>
 </head>
 <body>
-<header><a href="/">ÖGK-Differenzauswertung</a><span class="muted" style="color:#b8c7d6">Aufrollungen alt/neu vergleichen</span><a href="/update" style="margin-left:auto;font-weight:normal;font-size:13px">Update</a></header>
+<header><a href="/">ÖGK-Differenzauswertung</a><span class="muted" style="color:#b8c7d6">Aufrollungen alt/neu vergleichen</span><span style="margin-left:auto;display:flex;gap:14px;align-items:center">
+  <button type="button" id="btnNeu" style="background:#fff;color:#12324f;font-weight:bold">＋ Neue Abrechnung</button>
+  <a href="/abrechnungen" style="font-weight:normal;font-size:13px">Frühere Abrechnungen</a>
+  <a href="/update" style="font-weight:normal;font-size:13px">Update</a></span></header>
+<dialog id="dlgNeu" style="border:0;border-radius:10px;padding:22px 24px;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+  <form method="post" action="/neue-abrechnung">
+    <h2 style="margin-top:0">Neue Abrechnung beginnen?</h2>
+    {% if hat_daten %}
+    <p>Alle Felder, importierten Listen, Auswertungen sowie die Markierungen „schon verrechnet“ und ergänzte Felder werden für die neue Abrechnung geleert.</p>
+    <p><strong>Soll die bisherige Abrechnung archiviert werden?</strong></p>
+    <ul class="muted" style="font-size:13px;padding-left:18px">
+      <li><strong>Ja, archivieren:</strong> bleibt unter „Frühere Abrechnungen“ dauerhaft abrufbar (Excel/PDF) und kann wiederhergestellt werden.</li>
+      <li><strong>Nein:</strong> kommt in den Papierkorb und wird nach {{ papierkorb_tage }} Tagen endgültig gelöscht (bis dahin wiederherstellbar).</li>
+    </ul>
+    <div class="flex" style="gap:8px;justify-content:flex-end;margin-top:14px">
+      <button type="button" class="sec" onclick="document.getElementById('dlgNeu').close()">Abbrechen</button>
+      <button type="submit" name="archivieren" value="nein" class="sec">Nein, nicht archivieren</button>
+      <button type="submit" name="archivieren" value="ja">Ja, archivieren</button>
+    </div>
+    {% else %}
+    <p>Es sind noch keine Listen importiert – die Felder werden geleert.</p>
+    <div class="flex" style="gap:8px;justify-content:flex-end">
+      <button type="button" class="sec" onclick="document.getElementById('dlgNeu').close()">Abbrechen</button>
+      <a class="btn" href="/">Felder leeren</a>
+    </div>
+    {% endif %}
+  </form>
+</dialog>
+<script>document.getElementById('btnNeu').addEventListener('click', () => document.getElementById('dlgNeu').showModal());</script>
 <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

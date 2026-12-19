@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+{% macro liste(eintraege, art) %}
+  <table>
+    <tr><th>Abrechnung</th><th>Monate</th><th>Belege</th><th>Auswertungen</th><th></th></tr>
+    {% for a in eintraege %}
+    <tr>
+      <td style="white-space:nowrap"><strong>{{ a.monate[-1] if a.monate else a.name }}</strong><br><span class="muted" style="font-size:12px">abgeschlossen {{ a.erstellt|replace('T', ' ') }}</span></td>
+      <td style="font-size:12px">{{ a.monate|join(', ') }}</td>
+      <td class="n">{{ a.belege }}</td>
+      <td style="font-size:13px">
+        {% for b in a.berichte %}
+        <div class="flex" style="justify-content:space-between;gap:8px;padding:2px 0;flex-wrap:nowrap">
+          <span>{{ b.titel }}</span>
+          <span style="white-space:nowrap">{% if b.xlsx %}<a class="btn xl" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}{% if b.pdf %}<a class="btn pdf" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}</span>
+        </div>
+        {% else %}<span class="muted">keine</span>{% endfor %}
+      </td>
+      <td><form method="post" action="/abrechnungen/{{ art }}/{{ a.name }}/wiederherstellen"
+                onsubmit="return confirm('Diese Abrechnung wiederherstellen? Die aktuelle wird dabei archiviert.')">
+            <button class="sec" type="submit">Wiederherstellen</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+{% endmacro %}
+<div class="card">
+  <h2>Frühere Abrechnungen</h2>
+  {% if archiv %}{{ liste(archiv, 'archiv') }}{% else %}<p class="muted">Noch keine archivierte Abrechnung. Mit „＋ Neue Abrechnung“ → „Ja, archivieren“ wird die aktuelle hier abgelegt.</p>{% endif %}
+</div>
+<div class="card" id="papierkorb">
+  <h2>Papierkorb</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Nicht archivierte Abrechnungen bleiben {{ tage }} Tage hier und werden danach endgültig gelöscht.</p>
+  {% if papierkorb %}{{ liste(papierkorb, 'papierkorb') }}{% else %}<p class="muted">Leer.</p>{% endif %}
+</div>
+{% endblock %}

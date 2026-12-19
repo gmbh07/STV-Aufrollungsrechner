@@ -20,11 +20,16 @@ log() { echo -e "\e[1;34m[oegk]\e[0m $*"; }
 die() { echo -e "\e[1;31m[oegk] FEHLER:\e[0m $*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "Bitte als root ausführen (sudo bash install.sh)."
+[[ -f "$SRC_DIR/tools/oegk-update.sh" ]] || die "Update-Dienst fehlt ($SRC_DIR/tools/oegk-update.sh)."
 [[ -d "$SRC_DIR/app/oegk" ]] || die "Programmdateien nicht gefunden ($SRC_DIR/app/oegk)."
 command -v apt-get >/dev/null || die "Nur Debian/Ubuntu wird unterstützt."
 
 # vorhandene Konfiguration übernehmen (Update)
+ENV_EXTRA=""
 if [[ -f $ENV_FILE ]]; then
+  # zusätzliche Einstellungen (z.B. OEGK_ECARD_*, OEGK_UPDATE_*) beim Neuschreiben behalten
+  ENV_EXTRA=$(grep -E '^[A-Z_][A-Z0-9_]*=' "$ENV_FILE" \
+    | grep -vE '^(OEGK_DATA|OEGK_HOST|OEGK_PORT|OEGK_USER|OEGK_PASS|OEGK_SAMBA|OEGK_WATCH)=' || true)
   log "Vorhandene Konfiguration gefunden – Update."
   set -a
   # shellcheck disable=SC1090
@@ -49,7 +54,7 @@ apt-get install -y -q "${PKGS[@]}"
 
 log "Systembenutzer und Verzeichnisse …"
 id "$SVC_USER" &>/dev/null || useradd --system --home-dir /var/lib/oegk --create-home --shell /usr/sbin/nologin "$SVC_USER"
-mkdir -p "$APP_DIR" "$DATA_DIR"/{eingang,archiv,auswertungen,fehler} /etc/oegk
+mkdir -p "$APP_DIR" "$DATA_DIR"/{eingang,archiv,auswertungen,fehler,update} /etc/oegk
 chown -R "$SVC_USER:$SVC_USER" /srv/oegk
 chmod 0750 /srv/oegk "$DATA_DIR"
 
@@ -78,6 +83,7 @@ OEGK_PASS='$OEGK_PASS'
 OEGK_SAMBA=$OEGK_SAMBA
 OEGK_WATCH=1
 EOF
+[[ -n $ENV_EXTRA ]] && printf '%s\n' "$ENV_EXTRA" >>"$ENV_FILE"
 chown root:"$SVC_USER" "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 umask 022
@@ -110,8 +116,32 @@ ReadWritePaths=/srv/oegk
 [Install]
 WantedBy=multi-user.target
 EOF
+log "Update-Dienst einrichten …"
+install -m 0755 -o root -g root "$SRC_DIR/tools/oegk-update.sh" /usr/local/sbin/oegk-update
+cat >/etc/systemd/system/oegk-update.service <<EOF
+[Unit]
+Description=ÖGK-Differenzauswertung – Update (online/offline, aus der Weboberfläche angestoßen)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oegk-update
+TimeoutStartSec=1800
+EOF
+cat >/etc/systemd/system/oegk-update.path <<EOF
+[Unit]
+Description=ÖGK-Differenzauswertung – wartet auf Update-Auftrag aus der Weboberfläche
+
+[Path]
+PathExists=$DATA_DIR/update/auftrag
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable oegk.service >/dev/null
+systemctl enable oegk-update.path >/dev/null
+systemctl start oegk-update.path
 systemctl restart oegk.service
 
 if [[ $OEGK_SAMBA == 1 ]]; then
@@ -162,6 +192,10 @@ for _ in $(seq 1 30); do
 done
 curl -fsS "http://127.0.0.1:$OEGK_PORT/health" >/dev/null || die "Dienst antwortet nicht – siehe: journalctl -u oegk"
 
+if [[ ${OEGK_UPDATE:-0} == 1 ]]; then
+  log "Update abgeschlossen (Daten und Einstellungen unverändert)."
+  exit 0
+fi
 IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 PORTSUFFIX=""; [[ $OEGK_PORT != 80 ]] && PORTSUFFIX=":$OEGK_PORT"
 cat <<EOF

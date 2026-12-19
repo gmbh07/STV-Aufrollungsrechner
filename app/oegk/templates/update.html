@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block head %}{% if laeuft %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Update</h2>
+  <p>Installierte Version: <strong>{{ version.kurz }}</strong>{% if version.datum %} vom {{ version.datum[:10] }}{% endif %}
+    <span class="muted">{% if version.quelle %}({{ version.quelle }}){% endif %}</span></p>
+  <p class="muted" style="font-size:13px">Beim Update bleiben alle Daten (Archiv, Auswertungen, „schon verrechnet“, ergänzte Felder) und die Einstellungen samt Passwort erhalten. Schlägt die Installation fehl, wird automatisch die bisherige Version wiederhergestellt.</p>
+  {% if meldung %}<p style="color:{{ '#c62828' if fehler else '#2e7d32' }};font-weight:bold">{{ meldung }}</p>{% endif %}
+  {% if st.status %}
+  <p style="padding:8px 10px;border-radius:6px;background:{{ {'ok':'#e8f5e9','fehler':'#ffebee'}.get(st.status, '#fff8e1') }}">
+    <strong>{{ {'ok':'✔ Erfolgreich','fehler':'✘ Fehlgeschlagen','läuft':'⏳ Läuft','wartet':'⏳ Startet'}.get(st.status, st.status) }}</strong>
+    – {{ st.text }}{% if st.zeit %} <span class="muted">({{ st.zeit|replace('T', ' ') }})</span>{% endif %}
+    {% if laeuft %}<br><span class="muted" style="font-size:12px">Die Seite aktualisiert sich alle 5 Sekunden. Während der Installation ist die Weboberfläche kurz nicht erreichbar.</span>{% endif %}
+  </p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Online-Update (GitHub)</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Holt die neueste Version aus <code>{{ repo }}</code> (Zweig {{ branch }}). Die VM braucht dafür Internetzugang.</p>
+  {% if pruefung %}
+    {% if pruefung.ok %}
+      <p>Neueste Version: <strong>{{ pruefung.kurz }}</strong> vom {{ pruefung.datum[:10] }} – {{ pruefung.nachricht }}<br>
+      {% if pruefung.neu %}<span style="color:#e65100;font-weight:bold">Ein Update ist verfügbar.</span>{% else %}<span style="color:#2e7d32;font-weight:bold">Das Tool ist aktuell.</span>{% endif %}</p>
+    {% else %}<p style="color:#c62828">{{ pruefung.text }}</p>{% endif %}
+  {% endif %}
+  <div class="flex" style="gap:8px">
+    <form method="post" action="/update/pruefen"><button class="sec" type="submit">Nach Updates suchen</button></form>
+    <form method="post" action="/update/online"><button type="submit" {% if laeuft %}disabled{% endif %}>Online-Update jetzt installieren</button></form>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Offline-Update (Paket hochladen)</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Für VMs ohne Internet: Update-Paket <code>oegk-tool.tar.gz</code> (aus <code>./build.sh</code>) oder das Archiv <code>main.tar.gz</code> von GitHub (<code>https://github.com/{{ repo }}/archive/refs/heads/{{ branch }}.tar.gz</code>) hochladen. Nur Pakete aus vertrauenswürdiger Quelle verwenden.</p>
+  <form method="post" action="/update/offline" enctype="multipart/form-data" class="flex" style="gap:8px">
+    <input type="file" name="paket" accept=".tar.gz,.tgz,application/gzip" required>
+    <button type="submit" {% if laeuft %}disabled{% endif %}>Paket installieren</button>
+  </form>
+</div>
+
+{% if log %}
+<div class="card">
+  <h2>Protokoll des letzten Updates</h2>
+  <pre style="font-size:11px;max-height:320px;overflow:auto;background:#f6f8fa;padding:8px;border-radius:6px">{{ log }}</pre>
+</div>
+{% endif %}
+{% endblock %}

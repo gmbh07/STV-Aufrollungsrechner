@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{% block head %}{% endblock %}
 <title>{% block title %}ÖGK-Differenzauswertung{% endblock %}</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --line:#dde1e6; --text:#1d2329; --muted:#66707a; --acc:#0b5cad; --neg:#b3261e; --ok:#1e7b34; --warn:#a15c00; }
@@ -49,7 +50,7 @@
 </style>
 </head>
 <body>
-<header><a href="/">ÖGK-Differenzauswertung</a><span class="muted" style="color:#b8c7d6">Aufrollungen alt/neu vergleichen</span></header>
+<header><a href="/">ÖGK-Differenzauswertung</a><span class="muted" style="color:#b8c7d6">Aufrollungen alt/neu vergleichen</span><a href="/update" style="margin-left:auto;font-weight:normal;font-size:13px">Update</a></header>
 <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

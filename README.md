@@ -128,13 +128,34 @@ DN-Lohnartenliste. Jede Differenz ist ein Fehler und wird je Dienstnehmer mit Hi
 Eine E-Card-Gebühr ist nur im November zulässig; ein Betrag ≠ 0 in einem anderen Monat wird als
 Fehler gemeldet. Einstellbar in `/etc/oegk/oegk.env`: `OEGK_ECARD_ABZIEHEN=1`, `OEGK_ECARD_MONAT=11`.
 
+## Update (online und offline)
+
+In der Weboberfläche oben rechts **„Update“** öffnen:
+
+- **Online-Update:** „Nach Updates suchen“ zeigt die neueste Version aus dem GitHub-Repo,
+  „Online-Update jetzt installieren“ lädt und installiert sie (VM braucht Internetzugang).
+- **Offline-Update:** Update-Paket hochladen – `dist/oegk-tool.tar.gz` aus `./build.sh` oder
+  `https://github.com/gmbh07/stv-aufrollungsrechner/archive/refs/heads/main.tar.gz`.
+
+Daten (`/srv/oegk/data`) und Einstellungen samt Passwort (`/etc/oegk/oegk.env`) bleiben erhalten.
+Das Paket wird vorher geprüft (gültiges tar.gz, keine unzulässigen Pfade/Links, enthält das
+Programm). Schlägt die Installation fehl, wird die bisherige Version automatisch wiederhergestellt.
+Status und Protokoll stehen auf der Update-Seite.
+
+Technik: Die Weboberfläche läuft ohne root-Rechte und legt nur einen Auftrag in
+`/srv/oegk/data/update/` ab; `oegk-update.path` startet daraufhin `oegk-update.service`
+(`/usr/local/sbin/oegk-update`, root), der `install.sh` im Update-Modus ausführt.
+In der Konsole geht es auch direkt: `sudo oegk-update online` bzw.
+`sudo oegk-update offline /pfad/oegk-tool.tar.gz`. Einstellbar in `/etc/oegk/oegk.env`:
+`OEGK_UPDATE_REPO`, `OEGK_UPDATE_BRANCH`, `OEGK_GITHUB_TOKEN` (nur falls das Repo privat wird).
+
 ## Wartung
 
 | Aufgabe | Befehl in der VM |
 |---|---|
 | Status / Log | `sudo systemctl status oegk` · `sudo journalctl -u oegk -f` |
 | Passwort ändern | `/etc/oegk/oegk.env` bearbeiten, dann `sudo systemctl restart oegk` und `sudo smbpasswd oegk` |
-| Update | `oegk-tool.tar.gz` in die VM kopieren, dort `mkdir -p ~/oegk && tar xzf oegk-tool.tar.gz -C ~/oegk && sudo bash ~/oegk/install.sh` (Daten und Passwort bleiben, Auswertungen werden neu erzeugt) |
+| Update | Weboberfläche → „Update“ oder `sudo oegk-update online` (siehe oben) |
 | Daten | `/srv/oegk/data` (archiv, auswertungen, eingang, fehler) – in Proxmox-Backup enthalten |
 
 Manuelle Installation ohne Proxmox-Script (Debian 12/13, Ubuntu 22.04+, auch LXC):

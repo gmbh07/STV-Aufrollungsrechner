@@ -19,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import store
+from . import store, update
 from .compare import fmt
 from .parser import TYPES
 
@@ -214,6 +214,39 @@ async def neu_erzeugen(request: Request):
     return RedirectResponse("/", 303)
 
 
+def _update_seite(**ctx) -> HTMLResponse:
+    return render("update.html", version=update.installiert(), st=update.status(), laeuft=update.laeuft(),
+                  log=update.protokoll(), repo=update.REPO, branch=update.BRANCH, **ctx)
+
+
+async def update_seite(request: Request):
+    return _update_seite()
+
+
+async def update_pruefen(request: Request):
+    return _update_seite(pruefung=update.online_pruefen())
+
+
+async def update_online(request: Request):
+    if update.laeuft():
+        return _update_seite(meldung="Es läuft bereits ein Update.", fehler=True)
+    update.auftrag_online()
+    return RedirectResponse("/update", 303)
+
+
+async def update_offline(request: Request):
+    if update.laeuft():
+        return _update_seite(meldung="Es läuft bereits ein Update.", fehler=True)
+    form = await request.form(max_files=1, max_part_size=update.MAX_MB * 1024 * 1024)
+    f = form.get("paket")
+    if not getattr(f, "filename", None):
+        return _update_seite(meldung="Bitte ein Update-Paket auswählen.", fehler=True)
+    fehler = update.auftrag_offline(await f.read())
+    if fehler:
+        return _update_seite(meldung=fehler, fehler=True)
+    return RedirectResponse("/update", 303)
+
+
 async def health(request: Request):
     return Response("ok")
 
@@ -238,6 +271,10 @@ app = Starlette(
         Route("/korrektur", korrektur, methods=["POST"]),
         Route("/download/{name}", download),
         Route("/neu-erzeugen", neu_erzeugen, methods=["POST"]),
+        Route("/update", update_seite),
+        Route("/update/pruefen", update_pruefen, methods=["POST"]),
+        Route("/update/online", update_online, methods=["POST"]),
+        Route("/update/offline", update_offline, methods=["POST"]),
         Route("/health", health),
     ],
     middleware=[Middleware(BasicAuth)],

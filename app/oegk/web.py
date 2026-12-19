@@ -1,0 +1,257 @@
+"""Weboberfläche: PDF-Upload, Übersicht, Monatsvergleich, Downloads."""
+from __future__ import annotations
+
+import base64
+import contextlib
+import binascii
+import logging
+import os
+import secrets
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from starlette.routing import Route
+
+from . import store
+from .compare import fmt
+from .parser import TYPES
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("oegk")
+
+TPL = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
+                  autoescape=select_autoescape(["html"]))
+TPL.filters["eur"] = fmt
+TPL.filters["druck"] = lambda iso: datetime.fromisoformat(iso).strftime("%d.%m.%Y %H:%M") if iso else "–"
+MAX_UPLOAD = 20 * 1024 * 1024
+
+
+def render(name: str, **ctx) -> HTMLResponse:
+    ctx.setdefault("types", TYPES)
+    return HTMLResponse(TPL.get_template(name).render(**ctx))
+
+
+class BasicAuth(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        user, pw = os.environ.get("OEGK_USER"), os.environ.get("OEGK_PASS")
+        if not user or not pw or request.url.path == "/health":
+            return await call_next(request)
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("basic "):
+            try:
+                u, _, p = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+                if secrets.compare_digest(u, user) and secrets.compare_digest(p, pw):
+                    return await call_next(request)
+            except (binascii.Error, UnicodeDecodeError):
+                pass
+        return Response("Anmeldung erforderlich", 401, {"WWW-Authenticate": 'Basic realm="OEGK"'})
+
+
+def _uebersicht():
+    out = []
+    for key in store.listen():
+        typ, _, konto = key.partition("/")
+        haupt = TYPES[typ]["haupt"]
+        monate = []
+        for m in store.monate(key):
+            vs = store.versionen(key, m)
+            mv = store.monatsvergleich(key, m) if len(vs) >= 2 else None
+            monate.append({
+                "monat": m, "versionen": vs, "mv": mv,
+                "diff": mv.summe_diff(haupt) if mv else None,
+                "warn": bool(mv and mv.warnungen) or any(v.ab.warnungen for v in vs),
+            })
+        firma = next((mo["versionen"][-1].ab.firma for mo in reversed(monate) if mo["versionen"]), "")
+        out.append({"key": key, "typ": typ, "konto": konto, "firma": firma, "monate": monate,
+                    "pruef": store.pruefliste(key),
+                    "titel": TYPES[typ]["titel"], "haupt_label": TYPES[typ]["labels"][haupt]})
+    return out
+
+
+async def index(request: Request):
+    return render("index.html", konten=_uebersicht(), auswertungen=store.auswertungen(),
+                  eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.offene_felder(),
+                  kontrolle=store.kontrollrechnung())
+
+
+async def upload(request: Request):
+    """Assistent Schritt 1+2: alte und neue Belege getrennt hochladen, dann gemeinsam importieren."""
+    form = await request.form(max_files=200)
+    ergebnisse = []
+    felder = {"oegk_alt": ("ÖGK-Abrechnung", "alt"), "oegk_neu": ("ÖGK-Abrechnung", "neu"),
+              "la_alt": ("DN-Lohnartenliste", "alt"), "la_neu": ("DN-Lohnartenliste", "neu"),
+              "alt": (None, "alt"), "neu": (None, "neu"), "dateien": (None, "")}
+    for feld, (erwartet, rolle) in felder.items():
+        for f in form.getlist(feld):
+            if not getattr(f, "filename", None):
+                continue
+            data = await f.read()
+            name = Path(f.filename).name
+            r = {"datei": name, "rolle": rolle, "erwartet": erwartet}
+            if len(data) > MAX_UPLOAD:
+                ergebnisse.append(dict(r, status="fehler", text="Datei zu groß"))
+                continue
+            if not data.startswith(b"%PDF"):
+                ergebnisse.append(dict(r, status="fehler", text="keine PDF-Datei"))
+                continue
+            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+                tmp.write(data)
+            try:
+                ergebnisse.append(dict(store.import_pdf(Path(tmp.name), name), **r))
+            finally:
+                os.unlink(tmp.name)
+    pruef = []
+    for e in ergebnisse:
+        if e.get("erwartet") and e.get("typ") and e["typ"] != e["erwartet"]:
+            pruef.append(f"{e['datei']}: im Feld „{e['erwartet']}“ abgelegt, erkannt wurde aber „{e['typ']}“ "
+                         f"– wurde als {e['typ']} eingelesen.")
+    # Plausibilität: als „alt“ hochgeladene Belege müssen älter sein als die „neuen“ desselben Monats
+    gruppen: dict = {}
+    for e in ergebnisse:
+        if e.get("druck") and e.get("rolle") in ("alt", "neu"):
+            for m in e.get("monate") or []:
+                gruppen.setdefault((e.get("typ"), m), {"alt": [], "neu": []})[e["rolle"]].append(e)
+    for (typ, m), g in sorted(gruppen.items(), key=lambda x: (x[0][0] or "", x[0][1][3:], x[0][1][:2])):
+        if g["alt"] and g["neu"]:
+            a_max = max(x["druck"] for x in g["alt"])
+            n_min = min(x["druck"] for x in g["neu"])
+            if a_max >= n_min:
+                pruef.append(f"{typ} {m}: Ein als ALT hochgeladener Beleg (Druck {a_max.replace('T', ' ')}) ist nicht "
+                             f"älter als der NEUE (Druck {n_min.replace('T', ' ')}). Verglichen wird nach Druckzeitpunkt "
+                             f"– bitte prüfen, ob die Belege vertauscht wurden.")
+        elif g["alt"] and not g["neu"]:
+            pruef.append(f"{typ} {m}: nur ein alter Beleg hochgeladen – der neue fehlt (oder ist schon im Archiv).")
+        elif g["neu"] and not g["alt"]:
+            pruef.append(f"{typ} {m}: nur ein neuer Beleg hochgeladen – der alte fehlt (oder ist schon im Archiv).")
+    return render("index.html", konten=_uebersicht(), auswertungen=store.auswertungen(),
+                  eingang=store.LETZTE_EINGANG[:15], ergebnisse=ergebnisse, pruef=pruef,
+                  offen=store.offene_felder(), kontrolle=store.kontrollrechnung())
+
+
+def _key(request: Request) -> str:
+    typ = request.path_params["typ"]
+    if typ not in TYPES:
+        typ = "oegk"
+    return f"{typ}/{store.safe(request.path_params['konto']) if request.path_params['konto'] != '-' else '-'}"
+
+
+async def monat(request: Request):
+    key, m = _key(request), request.path_params["monat"]
+    typ, _, konto = key.partition("/")
+    vs = store.versionen(key, m)
+    alt_id = request.query_params.get("alt") or (vs[0].id if vs else None)
+    neu_id = request.query_params.get("neu") or (vs[-1].id if vs else None)
+    mv = store.monatsvergleich(key, m, alt_id, neu_id) if len(vs) >= 2 else None
+    dateien = None
+    if request.query_params.get("export") and mv:
+        dateien = store.erzeuge_monatsauswertung(key, m, alt_id, neu_id)
+    return render("monat.html", key=key, typ=typ, konto=konto, monat=m, versionen=vs, mv=mv,
+                  verrechnet={dn for (mm, dn) in store.verrechnet() if mm == m},
+                  alt_id=alt_id, neu_id=neu_id, dateien=dateien)
+
+
+async def version_delete(request: Request):
+    key, m, vid = _key(request), request.path_params["monat"], request.path_params["vid"]
+    store.version_loeschen(key, m, vid)
+    if store.versionen(key, m):
+        return RedirectResponse(f"/monat/{key}/{m}", 303)
+    return RedirectResponse("/", 303)
+
+
+async def version_pdf(request: Request):
+    key, m, vid = _key(request), request.path_params["monat"], request.path_params["vid"]
+    for v in store.versionen(key, m):
+        if v.id == vid and v.pfad.exists():
+            return FileResponse(v.pfad, media_type="application/pdf",
+                                filename=v.ab.dateiname if v.ab.dateiname.lower().endswith(".pdf") else f"{vid}.pdf")
+    return Response("nicht gefunden", 404)
+
+
+async def verrechnet_toggle(request: Request):
+    key, m, dn = _key(request), request.path_params["monat"], request.path_params["dn"]
+    store.verrechnet_umschalten(m, dn)
+    if request.query_params.get("zurueck") == "start":
+        return RedirectResponse("/#pruef", 303)
+    return RedirectResponse(f"/monat/{key}/{m}", 303)
+
+
+async def korrektur(request: Request):
+    form = await request.form()
+    key = f"{form['typ']}/{form['konto']}"
+    if form.get("aktion") == "leer":
+        wert = None
+    else:
+        txt = str(form.get("wert", "")).strip().replace(".", "").replace(",", ".") if "," in str(form.get("wert", "")) \
+            else str(form.get("wert", "")).strip()
+        try:
+            wert = round(float(txt), 2)
+        except ValueError:
+            return Response("Ungültiger Betrag", 400)
+    store.korrektur_setzen(key, form["monat"], form["dn"], form["spalte"], wert)
+    return RedirectResponse("/#felder", 303)
+
+
+async def download(request: Request):
+    name = Path(request.path_params["name"]).name
+    for base in (store.d("auswertungen"), store.d("auswertungen") / "einzeln"):
+        p = base / name
+        if p.is_file():
+            mt = "application/pdf" if p.suffix == ".pdf" else \
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            return FileResponse(p, media_type=mt, filename=p.name)
+    return Response("nicht gefunden", 404)
+
+
+async def neu_erzeugen(request: Request):
+    store.alle_neu_erzeugen()
+    return RedirectResponse("/", 303)
+
+
+async def health(request: Request):
+    return Response("ok")
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app):
+    store.migrieren()
+    store.alle_neu_erzeugen()
+    if os.environ.get("OEGK_WATCH", "1") == "1":
+        store.start_watcher()
+    yield
+
+
+app = Starlette(
+    routes=[
+        Route("/", index),
+        Route("/upload", upload, methods=["POST"]),
+        Route("/monat/{typ}/{konto}/{monat}", monat),
+        Route("/monat/{typ}/{konto}/{monat}/version/{vid}/loeschen", version_delete, methods=["POST"]),
+        Route("/monat/{typ}/{konto}/{monat}/version/{vid}.pdf", version_pdf),
+        Route("/monat/{typ}/{konto}/{monat}/verrechnet/{dn}", verrechnet_toggle, methods=["POST"]),
+        Route("/korrektur", korrektur, methods=["POST"]),
+        Route("/download/{name}", download),
+        Route("/neu-erzeugen", neu_erzeugen, methods=["POST"]),
+        Route("/health", health),
+    ],
+    middleware=[Middleware(BasicAuth)],
+    lifespan=lifespan,
+)
+
+
+def main():
+    import uvicorn
+
+    host = os.environ.get("OEGK_HOST", "0.0.0.0")
+    port = int(os.environ.get("OEGK_PORT", "8080"))
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

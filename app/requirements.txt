@@ -1,0 +1,8 @@
+pdfplumber==0.11.10
+pdfminer.six==20260107
+openpyxl==3.1.5
+reportlab==5.0.1
+starlette==1.7.0
+uvicorn==0.54.0
+Jinja2==3.1.6
+python-multipart==0.0.32

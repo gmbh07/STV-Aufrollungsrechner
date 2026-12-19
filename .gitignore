@@ -1,0 +1,9 @@
+dist/
+__pycache__/
+*.pyc
+*.pdf
+*.xlsx
+*.png
+data/
+*.env
+*zugang*.txt

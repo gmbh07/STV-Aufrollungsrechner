@@ -1,1 +1,142 @@
-# STV-Aufrollungsrechner
+# STV-Aufrollungsrechner – ÖGK-Differenzauswertung (Proxmox-VM)
+
+Vergleicht alte und neue Listen desselben Monats, z. B. nach einer Aufrollung, und erstellt
+automatisch eine Differenzauswertung als **Excel und PDF (A4 hoch)**. Unterstützt werden:
+
+- **Abrechnung ÖGK** (BV-Beitrag, E-Card, Betrag, Gesamt) – je Spalte alt | neu | Diff. nebeneinander
+- **DN-Lohnartenliste** (Brutto, SV-DN, SV-DG, MV-DG, KommSt, DB, Gesamt DG-Anteile, Überweisung ÖGK)
+  – wegen der 8 Spalten je Dienstnehmer drei Zeilen alt / neu / Diff.
+
+Die Listenart wird beim Import automatisch erkannt; das Rechenschema (neu minus alt,
+Kontrolle gegen die Listensumme im PDF) ist für beide gleich.
+
+## Installation auf Proxmox (Ubuntu-VM)
+
+1. Installer bauen (einmalig, auf einem Linux-Rechner oder direkt am Proxmox-Host):
+
+   ```bash
+   git clone https://github.com/gmbh07/stv-aufrollungsrechner.git
+   cd stv-aufrollungsrechner && ./build.sh
+   ```
+
+   Das erzeugt `dist/oegk-proxmox-install-ubuntu.sh` (Installer mit eingebettetem Programmpaket).
+   Für eine Debian-VM gibt es `dist/oegk-proxmox-install.sh`.
+2. Auf dem Proxmox-Host als root ausführen (Knoten → Shell):
+
+   ```bash
+   bash dist/oegk-proxmox-install-ubuntu.sh
+   ```
+
+   Das Script fragt VM-ID, Storage, Bridge, IP (DHCP oder fest), Kerne, RAM und Plattengröße ab
+   (Enter übernimmt den Vorschlag). Mit `-y` werden alle Standardwerte ohne Rückfrage verwendet.
+3. Es lädt das offizielle Ubuntu-Server-Cloud-Image 24.04 LTS (Prüfsumme wird kontrolliert;
+   `UBUNTU=jammy` für 22.04), legt die VM per cloud-init an, startet sie und wartet, bis das Tool
+   läuft (ca. 3–8 Minuten).
+4. Am Ende stehen Adresse und Zugangsdaten am Bildschirm, gespeichert in
+   `/root/oegk-vm-<VMID>-zugang.txt` auf dem Proxmox-Host.
+
+Voraussetzungen: Proxmox VE 7.2 oder neuer, Internetzugang für Host und VM (Ubuntu-Image,
+Pakete, Python-Bibliotheken). Falls kein Storage den Inhaltstyp „Snippets“ hat, aktiviert das
+Script ihn auf `local` (wird für cloud-init gebraucht).
+
+Beispiel mit fester IP ohne Rückfragen:
+
+```bash
+VMID=150 IP=192.168.1.50/24 GW=192.168.1.1 bash dist/oegk-proxmox-install-ubuntu.sh -y
+```
+
+Alle Optionen: `bash dist/oegk-proxmox-install-ubuntu.sh --help`
+
+## Datenschutz
+
+Im Repository liegen keine Abrechnungsdaten. Importierte PDFs und Auswertungen liegen nur in
+der VM unter `/srv/oegk/data` und gehören nicht ins Repository (siehe `.gitignore`).
+
+## Verwendung
+
+**Variante A – Weboberfläche (Assistent):** `http://<IP der VM>/` öffnen, anmelden, dann
+
+1. ÖGK-Belege **alt** ablegen (Drag & Drop oder Klick)
+2. ÖGK-Belege **neu** ablegen
+3. **Weiter**
+4. DN-Lohnartenliste **alt** ablegen
+5. DN-Lohnartenliste **neu** ablegen
+6. **Auswertung starten**
+
+Felder dürfen leer bleiben. Das Tool prüft, ob die Belege im richtigen Feld liegen (Listenart) und ob
+die alten wirklich älter sind als die neuen (Druckzeitpunkt), und meldet Abweichungen.
+
+**Variante B – Netzwerkordner:** PDFs nach `\\<IP der VM>\OEGK-Eingang` kopieren
+(Benutzer/Passwort wie Weboberfläche). Sie werden innerhalb von ca. 10 Sekunden importiert
+und aus dem Eingang entfernt. Nicht lesbare Dateien landen mit Fehlerbeschreibung in `OEGK-Fehler`.
+
+Die Auswertungen liegen danach in `\\<IP der VM>\OEGK-Auswertungen` bzw. in der Weboberfläche:
+
+- `OEGK_<Beitragskonto>_<Jahr>_Differenzen_Aufrollung.xlsx` / `.pdf` – ÖGK-Abrechnungen
+- `Lohnartenliste_<Jahr>_Differenzen_Aufrollung.xlsx` / `.pdf` – DN-Lohnartenlisten
+
+  Je Jahr eine Datei, alle Monate mit mindestens zwei Versionen auf einem Blatt.
+- `<Liste>_<JJJJ-MM>_inkl_Aufrollungen.xlsx` / `.pdf` – die **aktuelle Abrechnung** (neuester Monat
+  mit nur einer Version) mit allen Dienstnehmern; bei aufgerollten DN darunter je Monat eine
+  Differenzzeile und „inkl. Aufrollungen“, dann Gruppensummen, Listensumme, Summe der Differenzen
+  und das Ergebnis „inkl. Aufrollungen“.
+  Berücksichtigt werden Aufrollungen, deren neue Liste im selben Kalendermonat gedruckt wurde wie
+  die aktuelle Abrechnung (gleicher Abrechnungslauf). Bei der ÖGK-Abrechnung wird für Zeilen mit
+  BV-Beitrag, aber leerem Gesamt (z. B. nur BV) das Gesamt ergänzt und als eigene Zeile ausgewiesen.
+- **Abfrage „schon verrechnet?“**: Auf der Startseite stehen alle Aufrollungsdifferenzen des
+  aktuellen Laufs. Was bereits früher aufgerollt/verrechnet wurde, mit einem Klick markieren –
+  es fällt aus der Liste „inkl. Aufrollungen“ heraus und wird dort als Fußnote angeführt.
+  Die Auswahl wird gespeichert (`/srv/oegk/data/bereits_verrechnet.json`).
+- Wird eine weitere Liste importiert, wird die Auswertung automatisch neu erzeugt.
+
+### So wird verglichen
+
+- **Alt/neu** ergibt sich aus dem **Druckzeitpunkt in der Fußzeile**, nicht aus dem Dateinamen.
+- Pro Monat wird die **älteste mit der neuesten** Version verglichen. In der Weboberfläche
+  (Monat anklicken) können beliebige zwei Versionen gewählt und einzeln exportiert werden.
+- Identische Dateien bzw. Listen mit gleichem Inhalt und Druckzeitpunkt werden als Duplikat
+  erkannt und nicht doppelt gezählt.
+- Je Dienstnehmer alle Beträge jeweils alt, neu, Differenz (neu minus alt). Bei der ÖGK-Abrechnung
+  erscheint die E-Card-Spalte nur, wenn sie sich irgendwo ändert.
+- **Kontrollzeile** je Monat: Differenz der Listensummen aus dem PDF muss der Summe der
+  Einzeldifferenzen entsprechen. Abweichungen werden rot als „Prüfung“ ausgewiesen.
+- Umnummerierungen (gleicher Name, andere DN-Nr.), zusätzliche Dienstnehmer mit 0,00 und
+  Auffälligkeiten (z. B. BV ohne Betrag/Gesamt) werden als Hinweis unter dem Monat angeführt.
+- In der Excel-Datei stehen **feste Werte**, keine Formeln.
+
+### Leere Felder
+
+Ist bei einem Dienstnehmer ein Feld leer, obwohl andere Beträge vorhanden sind (z. B. nur BV,
+kein Betrag/Gesamt), erscheint auf der Startseite die Abfrage **„Leere Felder prüfen“** mit
+einem rechnerischen Vorschlag (z. B. Gesamt = BV + E-Card + Betrag). Man kann den Vorschlag
+übernehmen, einen anderen Wert eingeben oder bestätigen, dass das Feld leer bleibt. Die Eingaben
+werden gespeichert (`/srv/oegk/data/korrekturen.json`) und in allen Auswertungen verwendet; im Beleg
+„inkl. Aufrollungen“ stehen ergänzte Werte in einer eigenen Zeile „Manuell ergänzt“. Solange eine
+Abfrage offen ist, trägt der Beleg einen roten Vermerk „PRÜFUNG OFFEN“.
+
+### Kontrollrechnung ÖGK ↔ Lohnartenliste
+
+Nach jeder Auswertung prüft das Tool je Monat (neueste Version beider Listen) und für den Beleg
+„inkl. Aufrollungen“: **ÖGK Gesamt − E-Card = SV-DN-Anteil + SV-DG-Anteil + MV-DG** der
+DN-Lohnartenliste. Jede Differenz ist ein Fehler und wird je Dienstnehmer mit Hinweis aufgelistet
+(Startseite, Karte „Kontrollrechnung“, sowie `Kontrollrechnung_OEGK_Lohnarten_<Jahr>.pdf/.xlsx`).
+Eine E-Card-Gebühr ist nur im November zulässig; ein Betrag ≠ 0 in einem anderen Monat wird als
+Fehler gemeldet. Einstellbar in `/etc/oegk/oegk.env`: `OEGK_ECARD_ABZIEHEN=1`, `OEGK_ECARD_MONAT=11`.
+
+## Wartung
+
+| Aufgabe | Befehl in der VM |
+|---|---|
+| Status / Log | `sudo systemctl status oegk` · `sudo journalctl -u oegk -f` |
+| Passwort ändern | `/etc/oegk/oegk.env` bearbeiten, dann `sudo systemctl restart oegk` und `sudo smbpasswd oegk` |
+| Update | `oegk-tool.tar.gz` in die VM kopieren, dort `mkdir -p ~/oegk && tar xzf oegk-tool.tar.gz -C ~/oegk && sudo bash ~/oegk/install.sh` (Daten und Passwort bleiben, Auswertungen werden neu erzeugt) |
+| Daten | `/srv/oegk/data` (archiv, auswertungen, eingang, fehler) – in Proxmox-Backup enthalten |
+
+Manuelle Installation ohne Proxmox-Script (Debian 12/13, Ubuntu 22.04+, auch LXC):
+`tar xzf oegk-tool.tar.gz && sudo bash install.sh`
+
+## Grenzen
+
+- Erkannt werden die Layouts „Abrechnung ÖGK“ und „DN-Lohnartenliste“ aus der Lohnverrechnung.
+  Ändert sich das Layout des Exports, meldet die Kontrollzeile eine Abweichung.
+- Gescannte PDFs (Bild statt Text) werden nicht unterstützt.

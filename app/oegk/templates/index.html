@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="card">
+  <h2>Belege importieren</h2>
+  <form id="upform" action="/upload" method="post" enctype="multipart/form-data">
+    <div class="steps" id="teilA">
+      <div class="step">
+        <div class="stepnr">1</div>
+        <div class="stepbody">
+          <strong>ÖGK-Belege alt</strong> <span class="muted" style="font-size:12px">(vor der Aufrollung)</span>
+          <label class="dz" data-for="f_oegk_alt">
+            <input id="f_oegk_alt" type="file" name="oegk_alt" accept="application/pdf,.pdf" multiple hidden>
+            <span class="dzt">PDFs hierher ziehen oder klicken</span>
+            <ul class="dzl"></ul>
+          </label>
+        </div>
+      </div>
+      <div class="step">
+        <div class="stepnr">2</div>
+        <div class="stepbody">
+          <strong>ÖGK-Belege neu</strong> <span class="muted" style="font-size:12px">(nach der Aufrollung / aktueller Monat)</span>
+          <label class="dz" data-for="f_oegk_neu">
+            <input id="f_oegk_neu" type="file" name="oegk_neu" accept="application/pdf,.pdf" multiple hidden>
+            <span class="dzt">PDFs hierher ziehen oder klicken</span>
+            <ul class="dzl"></ul>
+          </label>
+        </div>
+      </div>
+      <div class="step">
+        <div class="stepnr">3</div>
+        <div class="stepbody">
+          <strong>Nächster Schritt</strong>
+          <p class="muted" style="font-size:12px;margin:4px 0 8px">Weiter zu den DN-Lohnartenlisten.</p>
+          <button id="weiter" type="button">Weiter</button>
+        </div>
+      </div>
+    </div>
+    <div class="steps" id="teilB" hidden>
+      <div class="step">
+        <div class="stepnr">4</div>
+        <div class="stepbody">
+          <strong>DN-Lohnartenliste alt</strong> <span class="muted" style="font-size:12px">(vor der Aufrollung)</span>
+          <label class="dz" data-for="f_la_alt">
+            <input id="f_la_alt" type="file" name="la_alt" accept="application/pdf,.pdf" multiple hidden>
+            <span class="dzt">PDFs hierher ziehen oder klicken</span>
+            <ul class="dzl"></ul>
+          </label>
+        </div>
+      </div>
+      <div class="step">
+        <div class="stepnr">5</div>
+        <div class="stepbody">
+          <strong>DN-Lohnartenliste neu</strong> <span class="muted" style="font-size:12px">(nach der Aufrollung / aktueller Monat)</span>
+          <label class="dz" data-for="f_la_neu">
+            <input id="f_la_neu" type="file" name="la_neu" accept="application/pdf,.pdf" multiple hidden>
+            <span class="dzt">PDFs hierher ziehen oder klicken</span>
+            <ul class="dzl"></ul>
+          </label>
+        </div>
+      </div>
+      <div class="step">
+        <div class="stepnr">6</div>
+        <div class="stepbody">
+          <strong>Auswertung starten</strong>
+          <p class="muted" style="font-size:12px;margin:4px 0 8px" id="zaehler">Alle Belege werden eingelesen, alt/neu geprüft und die Auswertungen erstellt.</p>
+          <div class="flex"><button id="start" type="submit" disabled>Auswertung starten</button>
+          <button id="zurueck" class="sec" type="button">Zurück</button></div>
+        </div>
+      </div>
+    </div>
+  </form>
+  <p class="muted" style="margin:10px 0 0;font-size:13px">Alternativ PDFs in die Netzwerkfreigabe <code>\\&lt;Server&gt;\OEGK-Eingang</code> kopieren – alt/neu wird dann nur über den Druckzeitpunkt in der Fußzeile erkannt.</p>
+
+  {% if pruef %}<div class="warnbox"><strong>Bitte prüfen:</strong><ul class="notes">{% for p in pruef %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+  {% if ergebnisse is not none %}
+  <h3>Import-Ergebnis</h3>
+  <table>
+    <tr><th>Datei</th><th>als</th><th>Liste</th><th>Status</th><th>Monat</th><th>Druck</th><th>Hinweis</th></tr>
+    {% for r in ergebnisse %}
+    <tr>
+      <td>{{ r.datei }}</td>
+      <td>{{ r.rolle or '' }}</td>
+      <td>{{ r.typ or '' }}</td>
+      <td><span class="badge {{ r.status }}">{{ {'ok':'importiert','fehler':'Fehler','duplikat':'schon vorhanden'}[r.status] }}</span></td>
+      <td>{{ (r.monate or [])|join(', ') }}</td>
+      <td>{{ r.druck|druck if r.druck else '' }}</td>
+      <td>{{ r.text or '' }}{% for w in r.warnungen or [] %}<div class="muted">⚠ {{ w }}</div>{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+
+{% if offen %}
+<div class="card" id="felder" style="border:2px solid #e0a800">
+  <h2>⚠ Leere Felder prüfen ({{ offen|length }})</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Bei diesen Dienstnehmern ist im PDF ein Feld leer, obwohl andere Beträge vorhanden sind. Bitte prüfen: Vorschlag übernehmen bzw. korrekten Wert eingeben, oder bestätigen, dass das Feld leer (= 0, nicht ergänzen) bleibt. Ergänzte Werte werden in den Belegen eigens ausgewiesen.</p>
+  <table>
+    <tr><th>Liste</th><th>Monat</th><th>DN</th><th>Name</th><th>Werte im PDF</th><th>leeres Feld</th><th>Wert</th></tr>
+    {% for o in offen %}
+    <tr>
+      <td>{{ o.titel }}</td><td>{{ o.monat }}</td><td>{{ o.dn }}</td><td>{{ o.name }}</td>
+      <td style="font-size:12px">{% for l, w in o.werte.items() %}{{ l }}: {{ w|eur if w is not none else '–' }}{{ ' · ' if not loop.last }}{% endfor %}</td>
+      <td><strong>{{ o.label }}</strong></td>
+      <td><form method="post" action="/korrektur" class="flex" style="gap:6px">
+        <input type="hidden" name="typ" value="{{ o.key.split('/')[0] }}"><input type="hidden" name="konto" value="{{ o.key.split('/')[1] }}">
+        <input type="hidden" name="monat" value="{{ o.monat }}"><input type="hidden" name="dn" value="{{ o.dn }}"><input type="hidden" name="spalte" value="{{ o.spalte }}">
+        <input name="wert" value="{{ o.vorschlag|eur }}" style="width:90px;text-align:right;font:inherit;padding:3px">
+        <button type="submit" name="aktion" value="wert">Übernehmen</button>
+        <button class="sec" type="submit" name="aktion" value="leer">Leer lassen</button>
+      </form></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% if kontrolle %}
+<div class="card" id="kontrolle" style="border:2px solid {{ '#2e7d32' if not kontrolle.fehler else '#c62828' }}">
+  <h2>{{ '✔ Kontrollrechnung in Ordnung' if not kontrolle.fehler else '✘ Kontrollrechnung: ' ~ kontrolle.fehler ~ ' Fehler' }}</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">ÖGK Gesamt{{ ' − E-Card' if kontrolle.ecard_abziehen }} muss SV-DN-Anteil + SV-DG-Anteil + MV-DG der DN-Lohnartenliste ergeben. E-Card nur im November, sonst muss sie 0 sein.</p>
+  <table>
+    <tr><th>Monat</th><th class="n">ÖGK Gesamt</th><th class="n">E-Card</th><th class="n">Lohnarten</th><th class="n">Differenz</th><th>Ergebnis</th></tr>
+    {% for m in kontrolle.monate %}
+    <tr><td>{{ m.monat }}</td><td class="n">{{ m.oegk|eur }}</td><td class="n"{% if m.ecard_falsch %} style="color:#c62828;font-weight:bold"{% endif %}>{{ m.ecard|eur }}</td>
+        <td class="n">{{ m.la|eur }}</td><td class="n">{{ m.diff|eur }}</td>
+        <td style="font-weight:bold;color:{{ '#2e7d32' if m.ok else '#c62828' }}">{{ 'OK' if m.ok else 'FEHLER' }}</td></tr>
+    {% for dd in m.details %}
+    <tr style="font-size:12px"><td></td><td colspan="5">DN {{ dd.dn }} {{ dd.name }}: Differenz {{ dd.diff|eur }}{% if dd.hinweis %} – {{ dd.hinweis }}{% endif %}</td></tr>
+    {% endfor %}
+    {% endfor %}
+    {% for i in kontrolle.inkl %}
+    <tr><td>{{ i.monat }} inkl. Aufr.</td><td class="n">{{ i.oegk|eur }}</td><td class="n">{{ i.ecard|eur }}</td><td class="n">{{ i.la|eur }}</td>
+        <td class="n">{{ i.diff|eur }}</td><td style="font-weight:bold;color:{{ '#2e7d32' if i.ok else '#c62828' }}">{{ 'OK' if i.ok else 'FEHLER' }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="flex" style="justify-content:space-between"><h2 style="margin:0">Auswertungen</h2>
+    <form action="/neu-erzeugen" method="post"><button class="sec" type="submit">Alle neu erzeugen</button></form></div>
+  {% if auswertungen %}
+  <table style="margin-top:10px">
+    {% for p in auswertungen %}
+    <tr><td><a href="/download/{{ p.name }}">{{ p.name }}</a></td>
+        <td class="muted n">{{ (p.stat().st_size/1024)|round(1) }} KB</td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted" style="font-size:12px;margin:8px 0 0">Pro Listenart (ÖGK je Beitragskonto, DN-Lohnartenliste) und Jahr eine Datei (Excel + PDF, A4 hoch). Je Monat wird die älteste mit der neuesten Version verglichen; wird eine weitere Liste importiert, wird die Auswertung automatisch neu erstellt.</p>
+  {% else %}
+  <p class="muted">Noch keine Auswertung. Sobald für einen Monat zwei unterschiedliche Versionen vorliegen, wird sie automatisch erstellt.</p>
+  {% endif %}
+</div>
+
+{% for k in konten %}
+<div class="card">
+  <h2>{{ k.titel }}{% if k.firma %} · {{ k.firma }}{% endif %}{% if k.konto != '-' %} · Beitragskonto {{ k.konto }}{% endif %}</h2>
+  <table>
+    <tr><th>Monat</th><th>Versionen (Druckzeitpunkt)</th><th class="n">Diff. {{ k.haupt_label }}</th><th class="n">betroffene DN</th><th></th></tr>
+    {% for m in k.monate %}
+    <tr>
+      <td><a href="/monat/{{ k.key }}/{{ m.monat }}">{{ m.monat }}</a></td>
+      <td>{% for v in m.versionen %}<span class="badge">{{ v.ab.druck|druck }}</span> {% endfor %}</td>
+      <td class="n {{ 'neg' if m.diff and m.diff < 0 }}">{% if m.mv %}{{ m.diff|eur }}{% else %}<span class="muted">nur 1 Version</span>{% endif %}</td>
+      <td class="n">{% if m.mv %}{{ m.mv.zeilen|length }}{% endif %}</td>
+      <td>{% if m.warn %}<span class="badge warn">prüfen</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% if k.pruef %}
+  <h3 id="pruef">Abfrage für {{ k.pruef.monat }} inkl. Aufrollungen: Was ist schon verrechnet?</h3>
+  <p class="muted" style="font-size:13px;margin-top:-4px">Alle Aufrollungsdifferenzen dieses Abrechnungslaufs. Was bereits früher aufgerollt oder verrechnet wurde, hier abhaken – die Liste „{{ k.pruef.monat }} inkl. Aufrollungen“ wird sofort neu erstellt. Die Auswahl gilt für ÖGK-Abrechnung und Lohnartenliste gemeinsam.</p>
+  <table>
+    <tr><th>Monat</th><th>DN</th><th>Name</th><th class="n">Diff. {{ k.haupt_label }}</th><th>in {{ k.pruef.monat }} berücksichtigen?</th></tr>
+    {% for e in k.pruef.eintraege %}
+    <tr{% if e.verrechnet %} style="color:#999;text-decoration:line-through"{% endif %}>
+      <td>{{ e.monat }}</td><td>{{ e.dn }}</td><td>{{ e.name }}</td>
+      <td class="n {{ 'neg' if e.diff < 0 }}">{{ e.diff|eur }}</td>
+      <td style="text-decoration:none"><form method="post" action="/monat/{{ k.key }}/{{ e.monat }}/verrechnet/{{ e.dn }}?zurueck=start">
+        {% if e.verrechnet %}<button class="sec" type="submit">nein – bereits verrechnet (rückgängig)</button>
+        {% else %}<button class="sec" type="submit">ja – als bereits verrechnet markieren</button>{% endif %}</form></td>
+    </tr>
+    {% endfor %}
+    <tr class="sum"><td></td><td></td><td>Summe berücksichtigt</td><td class="n">{{ k.pruef.summe|eur }}</td><td></td></tr>
+  </table>
+  {% endif %}
+</div>
+{% endfor %}
+
+{% if eingang %}
+<div class="card">
+  <h2>Zuletzt aus dem Eingangsordner</h2>
+  <table>
+    {% for r in eingang %}
+    <tr><td class="muted">{{ r.zeit }}</td><td>{{ r.datei }}</td>
+      <td><span class="badge {{ r.status }}">{{ {'ok':'importiert','fehler':'Fehler','duplikat':'schon vorhanden'}[r.status] }}</span></td>
+      <td>{{ r.text or '' }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<script>
+  const start = document.getElementById('start'), teilA = document.getElementById('teilA'), teilB = document.getElementById('teilB');
+  function refresh() {
+    let n = 0;
+    document.querySelectorAll('.dz').forEach(dz => {
+      const inp = document.getElementById(dz.dataset.for), ul = dz.querySelector('.dzl');
+      ul.innerHTML = '';
+      for (const f of inp.files) { const li = document.createElement('li'); li.textContent = f.name; ul.appendChild(li); n++; }
+      dz.classList.toggle('filled', inp.files.length > 0);
+    });
+    start.disabled = n === 0;
+    document.getElementById('zaehler').textContent = n ? n + ' Beleg(e) ausgewählt – werden eingelesen, alt/neu geprüft und die Auswertungen erstellt.' : 'Noch keine Belege ausgewählt.';
+  }
+  document.querySelectorAll('.dz').forEach(dz => {
+    const inp = document.getElementById(dz.dataset.for);
+    ['dragenter','dragover'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add('hover'); }));
+    ['dragleave','drop'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove('hover'); }));
+    dz.addEventListener('drop', ev => {
+      const dt = new DataTransfer();
+      for (const f of inp.files) dt.items.add(f);
+      for (const f of ev.dataTransfer.files) if (f.name.toLowerCase().endsWith('.pdf')) dt.items.add(f);
+      inp.files = dt.files; refresh();
+    });
+    inp.addEventListener('change', refresh);
+  });
+  document.getElementById('weiter').addEventListener('click', () => { teilA.hidden = true; teilB.hidden = false; refresh(); });
+  document.getElementById('zurueck').addEventListener('click', () => { teilB.hidden = true; teilA.hidden = false; });
+  document.getElementById('upform').addEventListener('submit', () => { start.disabled = true; start.textContent = 'Wird ausgewertet …'; });
+  refresh();
+</script>
+{% endblock %}

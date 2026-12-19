@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ monat }} – ÖGK-Differenzauswertung{% endblock %}
+{% block content %}
+<p><a href="/">← Übersicht</a></p>
+
+<div class="card">
+  <h2>{{ types[typ].titel }} {{ monat }}{% if konto != '-' %} · Beitragskonto {{ konto }}{% endif %} – Versionen</h2>
+  <table>
+    <tr><th>Druckzeitpunkt</th><th>Dateiname</th><th class="n">Listensumme {{ types[typ].labels[types[typ].haupt] }}</th><th class="n">DN</th><th>Prüfung</th><th></th></tr>
+    {% for v in versionen %}
+    <tr>
+      <td>{{ v.ab.druck|druck }}</td>
+      <td><a href="/monat/{{ key }}/{{ monat }}/version/{{ v.id }}.pdf">{{ v.ab.dateiname }}</a></td>
+      <td class="n">{{ v.ab.listensumme(monat).get(types[typ].haupt)|eur }}</td>
+      <td class="n">{{ v.ab.rows|length }}</td>
+      <td>{% if v.ab.warnungen %}<span class="badge warn" title="{{ v.ab.warnungen|join('\n') }}">{{ v.ab.warnungen|length }} Hinweis(e)</span>{% else %}<span class="badge ok">ok</span>{% endif %}</td>
+      <td><form method="post" action="/monat/{{ key }}/{{ monat }}/version/{{ v.id }}/loeschen" onsubmit="return confirm('Diese Version wirklich löschen?')"><button class="del" type="submit">löschen</button></form></td>
+    </tr>
+    {% endfor %}
+  </table>
+
+  {% if versionen|length >= 2 %}
+  <form class="flex" method="get" style="margin-top:12px">
+    <label>alt <select name="alt">{% for v in versionen %}<option value="{{ v.id }}" {{ 'selected' if v.id==alt_id }}>{{ v.ab.druck|druck }}</option>{% endfor %}</select></label>
+    <label>neu <select name="neu">{% for v in versionen %}<option value="{{ v.id }}" {{ 'selected' if v.id==neu_id }}>{{ v.ab.druck|druck }}</option>{% endfor %}</select></label>
+    <button class="sec" type="submit">Vergleichen</button>
+    <button type="submit" name="export" value="1">Als Excel/PDF erstellen</button>
+  </form>
+  {% endif %}
+  {% if dateien %}
+  <p>Erstellt: {% for p in dateien %}<a href="/download/{{ p.name }}">{{ p.name }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
+  {% endif %}
+</div>
+
+{% if mv %}
+{% set cs = mv.cols %}{% set labels = types[typ].labels %}
+<div class="card">
+  <h2>Differenzen (neu minus alt)</h2>
+  <p class="muted" style="margin-top:-6px">alt: Druck {{ mv.alt.druck|druck }} · neu: Druck {{ mv.neu.druck|druck }}</p>
+  {% if mv.zeilen and cs|length > 4 %}
+  <div style="overflow-x:auto">
+  <table>
+    <tr><th>DN</th><th>Name</th><th></th>{% for c in cs %}<th class="n">{{ labels[c] }}</th>{% endfor %}</tr>
+    {% for z in mv.zeilen %}
+    <tr style="border-top:2px solid #cfd6de"><td>{{ z.dn }}</td><td>{{ z.name }}<form method="post" action="/monat/{{ key }}/{{ monat }}/verrechnet/{{ z.dn }}" style="margin-top:3px"><button class="sec" style="padding:1px 6px;font-size:11px" type="submit" title="Wird in der aktuellen Abrechnung inkl. Aufrollungen nicht berücksichtigt">{{ '✓ bereits verrechnet' if z.dn in verrechnet else 'als bereits verrechnet markieren' }}</button></form></td><td class="muted">alt</td>{% for c in cs %}<td class="n">{{ z.alt.get(c)|eur }}</td>{% endfor %}</tr>
+    <tr><td></td><td class="muted" style="font-size:12px">{{ z.hinweis }}</td><td class="muted">neu</td>{% for c in cs %}<td class="n">{{ z.neu.get(c)|eur }}</td>{% endfor %}</tr>
+    <tr><td></td><td></td><td class="muted">Diff.</td>{% for c in cs %}{% set df = z.diff(c) %}<td class="n {{ 'neg' if df < 0 }}"><strong>{{ df|eur }}</strong></td>{% endfor %}</tr>
+    {% endfor %}
+    <tr class="sum"><td></td><td>Summe</td><td class="muted">Diff.</td>{% for c in cs %}{% set df = mv.summe_diff(c) %}<td class="n {{ 'neg' if df < 0 }}">{{ df|eur }}</td>{% endfor %}</tr>
+    <tr class="ctrl"><td></td><td>Kontrolle Listensumme PDF</td><td>Diff.</td>
+      {% for c in cs %}{% set a = mv.liste('alt',c) %}{% set n = mv.liste('neu',c) %}<td class="n">{% if a is not none and n is not none %}{{ (n-a)|round(2)|eur }} {{ '✓' if mv.kontroll_ok(c) else '✗' }}{% endif %}</td>{% endfor %}</tr>
+  </table>
+  </div>
+  {% elif mv.zeilen %}
+  <div style="overflow-x:auto">
+  <table>
+    <tr><th>DN</th><th>Name</th>
+      {% for c in cs %}<th class="n">{{ labels[c] }} alt</th><th class="n">{{ labels[c] }} neu</th><th class="n">Diff. {{ labels[c] }}</th>{% endfor %}</tr>
+    {% for z in mv.zeilen %}
+    <tr><td>{{ z.dn }}</td><td>{{ z.name }}{% if z.hinweis %}<div class="muted" style="font-size:12px">{{ z.hinweis }}</div>{% endif %}<form method="post" action="/monat/{{ key }}/{{ monat }}/verrechnet/{{ z.dn }}" style="margin-top:3px"><button class="sec" style="padding:1px 6px;font-size:11px" type="submit" title="Wird in der aktuellen Abrechnung inkl. Aufrollungen nicht berücksichtigt">{{ '✓ bereits verrechnet' if z.dn in verrechnet else 'als bereits verrechnet markieren' }}</button></form></td>
+      {% for c in cs %}{% set df = z.diff(c) %}
+      <td class="n">{{ z.alt.get(c)|eur }}</td><td class="n">{{ z.neu.get(c)|eur }}</td><td class="n {{ 'neg' if df < 0 }}"><strong>{{ df|eur }}</strong></td>
+      {% endfor %}</tr>
+    {% endfor %}
+    <tr class="sum"><td></td><td>Summe</td>
+      {% for c in cs %}{% set df = mv.summe_diff(c) %}<td class="n">{{ mv.summe('alt',c)|eur }}</td><td class="n">{{ mv.summe('neu',c)|eur }}</td><td class="n {{ 'neg' if df < 0 }}">{{ df|eur }}</td>{% endfor %}</tr>
+    <tr class="ctrl"><td></td><td>Kontrolle Listensumme PDF</td>
+      {% for c in cs %}{% set a = mv.liste('alt',c) %}{% set n = mv.liste('neu',c) %}
+      <td class="n">{{ a|eur }}</td><td class="n">{{ n|eur }}</td><td class="n">{% if a is not none and n is not none %}{{ (n-a)|round(2)|eur }} {{ '✓' if mv.kontroll_ok(c) else '✗' }}{% endif %}</td>{% endfor %}</tr>
+  </table>
+  </div>
+  {% else %}
+  <p><span class="badge ok">Keine Betragsdifferenzen</span> – die Listen sind inhaltlich identisch.</p>
+  {% endif %}
+
+  {% if mv.notizen %}<h3>Ohne Betragsauswirkung</h3><ul class="notes">{% for n in mv.notizen %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if mv.hinweise %}<h3>Hinweise</h3><ul class="notes">{% for n in mv.hinweise %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if mv.warnungen %}<div class="warnbox"><strong>Bitte prüfen:</strong><ul class="notes">{% for w in mv.warnungen %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
+</div>
+{% elif versionen|length < 2 %}
+<div class="card"><p class="muted">Für diesen Monat liegt erst eine Version vor. Sobald eine weitere (korrigierte) Liste importiert wird, erscheint hier der Vergleich.</p></div>
+{% endif %}
+{% endblock %}

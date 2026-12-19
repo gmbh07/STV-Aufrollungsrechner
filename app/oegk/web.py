@@ -80,7 +80,7 @@ def _uebersicht():
 
 async def index(request: Request):
     return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
-                  eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.offene_felder(), erledigt=store.erledigte_felder(),
+                  eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.gruppiere_felder(store.offene_felder()), erledigt=store.gruppiere_felder(store.erledigte_felder()),
                   neu=request.query_params.get("neu"),
                   kontrolle=store.kontrollrechnung())
 
@@ -136,7 +136,7 @@ async def upload(request: Request):
             pruef.append(f"{typ} {m}: nur ein neuer Beleg hochgeladen – der alte fehlt (oder ist schon im Archiv).")
     return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
                   eingang=store.LETZTE_EINGANG[:15], ergebnisse=ergebnisse, pruef=pruef,
-                  offen=store.offene_felder(), erledigt=store.erledigte_felder(), kontrolle=store.kontrollrechnung())
+                  offen=store.gruppiere_felder(store.offene_felder()), erledigt=store.gruppiere_felder(store.erledigte_felder()), kontrolle=store.kontrollrechnung())
 
 
 def _key(request: Request) -> str:

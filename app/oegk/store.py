@@ -210,6 +210,30 @@ def vorschlag(typ: str, r, col: str) -> float:
     return 0.0
 
 
+def quellen(key: str, monat: str, dn: str, spalte: str) -> list[dict]:
+    """In welchen Belegen (Datei, Druck, alt/neu) ist dieses Feld beim DN leer?"""
+    vs = versionen(key, monat, roh=True)
+    out = []
+    for i, v in enumerate(vs):
+        rolle = "einzige Version" if len(vs) == 1 else ("alt" if i == 0 else ("neu" if i == len(vs) - 1 else "Zwischenversion"))
+        for r in v.ab.rows:
+            if r.monat == monat and r.dn == dn and r.get(spalte) is None and not r.is_zero():
+                out.append({"datei": v.ab.dateiname or v.id, "druck": v.ab.druck, "rolle": rolle})
+                break
+    return out
+
+
+def gruppiere_felder(felder: list[dict]) -> list[dict]:
+    """Felder je Beleg-Art + Monat + DN zusammenfassen (eine Gruppe = ein Dienstnehmer in einer Liste)."""
+    gruppen: dict = {}
+    for f in felder:
+        g = gruppen.setdefault((f["key"], month_key(f["monat"]), f["dn"]), {
+            "key": f["key"], "titel": f["titel"], "monat": f["monat"], "dn": f["dn"], "name": f["name"],
+            "werte": f["werte"], "quellen": quellen(f["key"], f["monat"], f["dn"], f["spalte"]), "felder": []})
+        g["felder"].append(f)
+    return [gruppen[k] for k in sorted(gruppen)]
+
+
 def offene_felder() -> list[dict]:
     """Leere Felder bei Dienstnehmern mit sonstigen Beträgen, die noch nicht bestätigt sind.
     Zeilen ganz ohne Beträge (alles 0/leer) werden nicht abgefragt."""

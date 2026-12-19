@@ -104,48 +104,55 @@
   {% endif %}
 </div>
 
+{% macro kopf(g) %}
+  <div class="fgk">
+    <div><strong>{{ g.titel }} · Abrechnungsmonat {{ g.monat }}</strong> · DN {{ g.dn }} {{ g.name }}</div>
+    <div class="muted" style="font-size:12px">Leeres Feld im Beleg:
+      {% for q in g.quellen %}<span class="badge">{{ q.rolle }}</span> {{ q.datei }} (Druck {{ q.druck|druck }}){{ '; ' if not loop.last }}{% else %}–{% endfor %}{% if g.quellen|length > 1 %} – <em>ein Wert gilt für beide Belege</em>{% endif %}</div>
+    <div class="muted" style="font-size:12px">Werte im PDF: {% for l, w in g.werte.items() %}{{ l }} {{ w|eur if w is not none else 'leer' }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+  </div>
+{% endmacro %}
+{% macro hidden(o) %}
+  <input type="hidden" name="typ" value="{{ o.key.split('/')[0] }}"><input type="hidden" name="konto" value="{{ o.key.split('/')[1] }}">
+  <input type="hidden" name="monat" value="{{ o.monat }}"><input type="hidden" name="dn" value="{{ o.dn }}"><input type="hidden" name="spalte" value="{{ o.spalte }}">
+{% endmacro %}
 {% if offen or erledigt %}
 <div class="card" id="felder" style="border:2px solid {{ '#e0a800' if offen else '#d0d7de' }}">
-  <h2>{% if offen %}⚠ Leere Felder prüfen ({{ offen|length }}){% else %}✔ Leere Felder – alle geprüft{% endif %}</h2>
+  {% set n_offen = offen|map(attribute='felder')|map('length')|sum %}
+  <h2>{% if offen %}⚠ Leere Felder prüfen ({{ n_offen }} Feld{{ 'er' if n_offen != 1 }}){% else %}✔ Leere Felder – alle geprüft{% endif %}</h2>
   {% if offen %}
   <p class="muted" style="font-size:13px;margin-top:-6px">Bei diesen Dienstnehmern ist im PDF ein Feld leer, obwohl andere Beträge vorhanden sind. Bitte prüfen: Vorschlag übernehmen bzw. korrekten Wert eingeben, oder bestätigen, dass das Feld leer (= 0, nicht ergänzen) bleibt. Ergänzte Werte werden in den Belegen eigens ausgewiesen.</p>
-  <table>
-    <tr><th>Liste</th><th>Monat</th><th>DN</th><th>Name</th><th>Werte im PDF</th><th>leeres Feld</th><th>Wert</th></tr>
-    {% for o in offen %}
-    <tr>
-      <td>{{ o.titel }}</td><td>{{ o.monat }}</td><td>{{ o.dn }}</td><td>{{ o.name }}</td>
-      <td style="font-size:12px">{% for l, w in o.werte.items() %}{{ l }}: {{ w|eur if w is not none else '–' }}{{ ' · ' if not loop.last }}{% endfor %}</td>
-      <td><strong>{{ o.label }}</strong></td>
-      <td><form method="post" action="/korrektur" class="flex" style="gap:6px">
-        <input type="hidden" name="typ" value="{{ o.key.split('/')[0] }}"><input type="hidden" name="konto" value="{{ o.key.split('/')[1] }}">
-        <input type="hidden" name="monat" value="{{ o.monat }}"><input type="hidden" name="dn" value="{{ o.dn }}"><input type="hidden" name="spalte" value="{{ o.spalte }}">
-        <input name="wert" value="{{ o.vorschlag|eur }}" style="width:90px;text-align:right;font:inherit;padding:3px">
-        <button type="submit" name="aktion" value="wert">Übernehmen</button>
-        <button class="sec" type="submit" name="aktion" value="leer">Leer lassen</button>
-      </form></td>
-    </tr>
+  {% for g in offen %}
+  <div class="fg">
+    {{ kopf(g) }}
+    {% for o in g.felder %}
+    <form method="post" action="/korrektur" class="fgz">{{ hidden(o) }}
+      <span class="fgl">Feld <strong>{{ o.label }}</strong> ist leer</span>
+      <input name="wert" value="{{ o.vorschlag|eur }}" style="width:90px;text-align:right;font:inherit;padding:3px" title="rechnerischer Vorschlag">
+      <button type="submit" name="aktion" value="wert">Übernehmen</button>
+      <button class="sec" type="submit" name="aktion" value="leer">Leer lassen</button>
+    </form>
     {% endfor %}
-  </table>
+  </div>
+  {% endfor %}
   {% endif %}
   {% if erledigt %}
+  {% set n_erl = erledigt|map(attribute='felder')|map('length')|sum %}
   <details {% if not offen %}open{% endif %} style="margin-top:12px">
-    <summary style="cursor:pointer;font-weight:bold">Bereits geprüfte Felder ({{ erledigt|length }}) – ändern oder erneut prüfen</summary>
-    <table style="margin-top:8px">
-      <tr><th>Liste</th><th>Monat</th><th>DN</th><th>Name</th><th>Feld</th><th>Entscheidung</th><th>ändern</th></tr>
-      {% for o in erledigt %}
-      <tr>
-        <td>{{ o.titel }}</td><td>{{ o.monat }}</td><td>{{ o.dn }}</td><td>{{ o.name }}</td><td><strong>{{ o.label }}</strong></td>
-        <td>{% if o.wert is none %}<span class="muted">leer gelassen (= 0)</span>{% else %}ergänzt: <strong>{{ o.wert|eur }}</strong>{% endif %}</td>
-        <td><form method="post" action="/korrektur" class="flex" style="gap:6px">
-          <input type="hidden" name="typ" value="{{ o.key.split('/')[0] }}"><input type="hidden" name="konto" value="{{ o.key.split('/')[1] }}">
-          <input type="hidden" name="monat" value="{{ o.monat }}"><input type="hidden" name="dn" value="{{ o.dn }}"><input type="hidden" name="spalte" value="{{ o.spalte }}">
-          <input name="wert" value="{{ o.wert|eur if o.wert is not none else '' }}" style="width:90px;text-align:right;font:inherit;padding:3px">
-          <button type="submit" name="aktion" value="wert">Ändern</button>
-          <button class="sec" type="submit" name="aktion" value="erneut" title="Entscheidung zurücknehmen – das Feld erscheint wieder oben als offene Abfrage">Erneut prüfen</button>
-        </form></td>
-      </tr>
+    <summary style="cursor:pointer;font-weight:bold">Bereits geprüfte Felder ({{ n_erl }} Feld{{ 'er' if n_erl != 1 }} bei {{ erledigt|length }} Dienstnehmer-Beleg{{ 'en' if erledigt|length != 1 }}) – ändern oder erneut prüfen</summary>
+    {% for g in erledigt %}
+    <div class="fg">
+      {{ kopf(g) }}
+      {% for o in g.felder %}
+      <form method="post" action="/korrektur" class="fgz">{{ hidden(o) }}
+        <span class="fgl">Feld <strong>{{ o.label }}</strong>: {% if o.wert is none %}<span class="muted">leer gelassen (= 0)</span>{% else %}ergänzt mit <strong>{{ o.wert|eur }}</strong>{% endif %}</span>
+        <input name="wert" value="{{ o.wert|eur if o.wert is not none else '' }}" style="width:90px;text-align:right;font:inherit;padding:3px">
+        <button type="submit" name="aktion" value="wert">Ändern</button>
+        <button class="sec" type="submit" name="aktion" value="erneut" title="Entscheidung zurücknehmen – das Feld erscheint wieder oben als offene Abfrage">Erneut prüfen</button>
+      </form>
       {% endfor %}
-    </table>
+    </div>
+    {% endfor %}
   </details>
   {% endif %}
 </div>

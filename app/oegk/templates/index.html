@@ -37,6 +37,10 @@
       </div>
     </div>
     <div class="steps" id="teilB" hidden>
+      <div class="flex" style="grid-column:1/-1;justify-content:space-between;margin-bottom:4px">
+        <button id="zurueckOben" class="sec" type="button">← Zurück zu den ÖGK-Belegen</button>
+        <span class="muted" style="font-size:12px" id="oegkInfo"></span>
+      </div>
       <div class="step">
         <div class="stepnr">4</div>
         <div class="stepbody">
@@ -65,7 +69,7 @@
           <strong>Auswertung starten</strong>
           <p class="muted" style="font-size:12px;margin:4px 0 8px" id="zaehler">Alle Belege werden eingelesen, alt/neu geprüft und die Auswertungen erstellt.</p>
           <div class="flex"><button id="start" type="submit" disabled>Auswertung starten</button>
-          <button id="zurueck" class="sec" type="button">Zurück</button></div>
+          <button id="zurueck" class="sec" type="button">← Zurück</button></div>
         </div>
       </div>
     </div>
@@ -204,31 +208,57 @@
 
 <script>
   const start = document.getElementById('start'), teilA = document.getElementById('teilA'), teilB = document.getElementById('teilB');
+  const dateien = {};   // je Feld die ausgewählten Dateien (bleiben beim Vor/Zurück erhalten)
+  function sync(id) {   // Auswahl in das Datei-Feld des Formulars übernehmen
+    const dt = new DataTransfer();
+    dateien[id].forEach(f => dt.items.add(f));
+    document.getElementById(id).files = dt.files;
+  }
+  function hinzu(id, files) {
+    for (const f of files) {
+      if (!f.name.toLowerCase().endsWith('.pdf')) continue;
+      if (!dateien[id].some(x => x.name === f.name && x.size === f.size)) dateien[id].push(f);
+    }
+    sync(id); refresh();
+  }
   function refresh() {
     let n = 0;
     document.querySelectorAll('.dz').forEach(dz => {
-      const inp = document.getElementById(dz.dataset.for), ul = dz.querySelector('.dzl');
+      const id = dz.dataset.for, ul = dz.querySelector('.dzl');
       ul.innerHTML = '';
-      for (const f of inp.files) { const li = document.createElement('li'); li.textContent = f.name; ul.appendChild(li); n++; }
-      dz.classList.toggle('filled', inp.files.length > 0);
+      dateien[id].forEach((f, i) => {
+        const li = document.createElement('li'); li.className = 'dzf';
+        const t = document.createElement('span'); t.textContent = f.name;
+        const x = document.createElement('button'); x.type = 'button'; x.className = 'dzx'; x.title = 'Datei entfernen'; x.textContent = '×';
+        x.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); dateien[id].splice(i, 1); sync(id); refresh(); });
+        li.append(t, x); ul.appendChild(li); n++;
+      });
+      if (dateien[id].length > 1) {
+        const li = document.createElement('li'); li.className = 'dzf';
+        const a = document.createElement('button'); a.type = 'button'; a.className = 'dzall'; a.textContent = 'Alle entfernen';
+        a.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); dateien[id] = []; sync(id); refresh(); });
+        li.appendChild(a); ul.appendChild(li);
+      }
+      dz.querySelector('.dzt').textContent = dateien[id].length ? 'weitere PDFs hierher ziehen oder klicken' : 'PDFs hierher ziehen oder klicken';
+      dz.classList.toggle('filled', dateien[id].length > 0);
     });
     start.disabled = n === 0;
     document.getElementById('zaehler').textContent = n ? n + ' Beleg(e) ausgewählt – werden eingelesen, alt/neu geprüft und die Auswertungen erstellt.' : 'Noch keine Belege ausgewählt.';
+    const a = dateien['f_oegk_alt'].length, b = dateien['f_oegk_neu'].length;
+    document.getElementById('oegkInfo').textContent = 'ÖGK ausgewählt: ' + a + ' alt, ' + b + ' neu';
   }
   document.querySelectorAll('.dz').forEach(dz => {
-    const inp = document.getElementById(dz.dataset.for);
+    const id = dz.dataset.for, inp = document.getElementById(id);
+    dateien[id] = [];
     ['dragenter','dragover'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add('hover'); }));
     ['dragleave','drop'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove('hover'); }));
-    dz.addEventListener('drop', ev => {
-      const dt = new DataTransfer();
-      for (const f of inp.files) dt.items.add(f);
-      for (const f of ev.dataTransfer.files) if (f.name.toLowerCase().endsWith('.pdf')) dt.items.add(f);
-      inp.files = dt.files; refresh();
-    });
-    inp.addEventListener('change', refresh);
+    dz.addEventListener('drop', ev => hinzu(id, ev.dataTransfer.files));
+    inp.addEventListener('change', () => { const neu = Array.from(inp.files); hinzu(id, neu); });
   });
+  const zurueck = () => { teilB.hidden = true; teilA.hidden = false; refresh(); window.scrollTo({top: 0}); };
   document.getElementById('weiter').addEventListener('click', () => { teilA.hidden = true; teilB.hidden = false; refresh(); });
-  document.getElementById('zurueck').addEventListener('click', () => { teilB.hidden = true; teilA.hidden = false; });
+  document.getElementById('zurueck').addEventListener('click', zurueck);
+  document.getElementById('zurueckOben').addEventListener('click', zurueck);
   document.getElementById('upform').addEventListener('submit', () => { start.disabled = true; start.textContent = 'Wird ausgewertet …'; });
   refresh();
 </script>

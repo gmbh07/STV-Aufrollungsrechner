@@ -36,7 +36,7 @@ set -euo pipefail
 
 ASSUME_YES=0
 [[ ${1:-} == "-y" || ${1:-} == "--yes" ]] && ASSUME_YES=1
-[[ ${1:-} == "-h" || ${1:-} == "--help" ]] && { sed -n '2,40p' "$0"; exit 0; }
+[[ ${1:-} == "-h" || ${1:-} == "--help" ]] && { [[ -f $0 ]] && sed -n '2,45p' "$0"; exit 0; }
 
 c_info() { echo -e "\e[1;34m==>\e[0m $*"; }
 c_ok()   { echo -e "\e[1;32m✔\e[0m  $*"; }
@@ -56,8 +56,30 @@ ask() { # ask VAR "Frage" default
 for c in qm pvesm pvesh curl openssl base64 sha512sum; do
   command -v "$c" >/dev/null || die "Befehl '$c' fehlt – läuft das Script auf einem Proxmox-VE-Host?"
 done
-PAYLOAD_LINE=$(awk '/^__PAYLOAD_BELOW__$/ {print NR + 1; exit 0}' "$0")
-[[ -n $PAYLOAD_LINE ]] || die "Programmpaket fehlt im Script (bitte die fertige Datei aus dist/ verwenden)."
+# Programmpaket: eingebettet (fertige Datei aus build.sh) oder – beim Aufruf per curl aus GitHub –
+# direkt aus dem Repository geladen.
+REPO=${REPO:-gmbh07/stv-aufrollungsrechner}
+BRANCH=${BRANCH:-main}
+PAYLOAD_LINE=""
+[[ -f $0 ]] && PAYLOAD_LINE=$(awk '/^__PAYLOAD_BELOW__$/ {print NR + 1; exit 0}' "$0")
+if [[ -n $PAYLOAD_LINE ]] && [[ -n $(tail -n +"$PAYLOAD_LINE" "$0" | head -c 100 | tr -d '\n\r ') ]]; then
+  PAYLOAD_B64=$(tail -n +"$PAYLOAD_LINE" "$0" | tr -d '\n\r ')
+else
+  c_info "Lade Programmpaket aus GitHub ($REPO, $BRANCH) …"
+  PKG_TMP=$(mktemp -d)
+  trap 'rm -rf "$PKG_TMP"' EXIT
+  curl -fsS -m 30 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/commits/$BRANCH" \
+    -o "$PKG_TMP/commit.json" || die "GitHub nicht erreichbar (api.github.com)."
+  SHA=$(grep -m1 -oE '"sha": *"[0-9a-f]{40}"' "$PKG_TMP/commit.json" | grep -oE '[0-9a-f]{40}') || die "Version auf GitHub nicht lesbar."
+  curl -fsSL -m 300 "https://codeload.github.com/$REPO/tar.gz/$SHA" -o "$PKG_TMP/src.tar.gz" || die "Download des Programms fehlgeschlagen."
+  mkdir "$PKG_TMP/src"
+  tar xzf "$PKG_TMP/src.tar.gz" -C "$PKG_TMP/src" --strip-components=1 --no-same-owner
+  [[ -f $PKG_TMP/src/install.sh && -d $PKG_TMP/src/app/oegk ]] || die "Programmpaket aus GitHub unvollständig."
+  printf 'commit=%s\ndatum=%s\nquelle=github:%s@%s\n' "$SHA" "$(date -Iseconds)" "$REPO" "$BRANCH" >"$PKG_TMP/src/app/oegk/VERSION"
+  tar czf "$PKG_TMP/pkg.tar.gz" -C "$PKG_TMP/src" --owner=0 --group=0 app tools install.sh README.md
+  PAYLOAD_B64=$(base64 -w0 "$PKG_TMP/pkg.tar.gz")
+  c_ok "Programmversion ${SHA:0:7} geladen."
+fi
 
 echo
 echo "  ÖGK-Differenzauswertung – Installation als Proxmox-VM"
@@ -157,7 +179,6 @@ c_ok "Image bereit: $IMG_DIR/$IMG_NAME"
 # ----------------------------------------------------------------- cloud-init
 c_info "Erzeuge cloud-init-Konfiguration ($SNIP_PATH) …"
 ADMIN_HASH=$(openssl passwd -6 "$ADMIN_PASS")
-PAYLOAD_B64=$(tail -n +"$PAYLOAD_LINE" "$0" | tr -d '\n\r ')
 umask 077
 {
   echo "#cloud-config"

@@ -10,12 +10,27 @@ automatisch eine Differenzauswertung als **Excel und PDF (A4 hoch)**. Unterstüt
 Die Listenart wird beim Import automatisch erkannt; das Rechenschema (neu minus alt,
 Kontrolle gegen die Listensumme im PDF) ist für beide gleich.
 
+## Schnellstart: Installation auf Proxmox
+
+In der Proxmox-Shell (Knoten → Shell) als root einfügen und Enter drücken:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/gmbh07/stv-aufrollungsrechner/main/proxmox/stv-vm.sh)"
+```
+
+Das Script fragt VM-ID, Storage, Netzwerk usw. ab (Enter = Vorschlag) und erstellt danach die komplette
+Ubuntu-VM mit installiertem Tool. Am Ende stehen Adresse und Zugangsdaten am Bildschirm.
+Ohne Rückfragen mit Standardwerten: denselben Befehl mit ` -- -y` am Ende.
+
 ## Installation auf Proxmox (Ubuntu-VM)
 
 Ein einziger Aufruf auf dem Proxmox-Host erstellt die **komplette, lauffähige VM**: Ubuntu-Image
 laden, VM anlegen (`qm create`), Disk importieren, cloud-init einrichten, VM starten, darin das
 Tool samt Windows-Freigaben installieren und warten, bis die Weboberfläche erreichbar ist.
 Vorher muss keine VM angelegt werden.
+
+Statt des Schnellstart-Befehls geht es auch mit einer fertigen Installer-Datei (z. B. für einen
+Proxmox-Host ohne Zugriff auf GitHub, das Programm ist darin eingebettet):
 
 1. Installer bauen (einmalig, auf einem Linux-Rechner oder direkt am Proxmox-Host):
 
@@ -24,12 +39,12 @@ Vorher muss keine VM angelegt werden.
    cd stv-aufrollungsrechner && ./build.sh
    ```
 
-   Das erzeugt `dist/oegk-proxmox-install-ubuntu.sh` (Installer mit eingebettetem Programmpaket).
+   Das erzeugt `dist/stv-vm.sh` (Installer mit eingebettetem Programmpaket).
    Für eine Debian-VM gibt es `dist/oegk-proxmox-install.sh`.
 2. Auf dem Proxmox-Host als root ausführen (Knoten → Shell):
 
    ```bash
-   bash dist/oegk-proxmox-install-ubuntu.sh
+   bash dist/stv-vm.sh
    ```
 
    Das Script fragt VM-ID, Storage, Bridge, IP (DHCP oder fest), Kerne, RAM und Plattengröße ab
@@ -47,10 +62,10 @@ Script ihn auf `local` (wird für cloud-init gebraucht).
 Beispiel mit fester IP ohne Rückfragen:
 
 ```bash
-VMID=150 IP=192.168.1.50/24 GW=192.168.1.1 bash dist/oegk-proxmox-install-ubuntu.sh -y
+VMID=150 IP=192.168.1.50/24 GW=192.168.1.1 bash dist/stv-vm.sh -y
 ```
 
-Alle Optionen: `bash dist/oegk-proxmox-install-ubuntu.sh --help`
+Alle Optionen: `bash dist/stv-vm.sh --help`
 
 ## Datenschutz
 

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block content %}
+{% if ergebnisse %}
+<div class="card">
+  <details>
+    <summary style="cursor:pointer"><strong>Import-Ergebnis:</strong>
+      {{ ergebnisse|selectattr('status', 'equalto', 'ok')|list|length }} importiert,
+      {{ ergebnisse|selectattr('status', 'equalto', 'duplikat')|list|length }} schon vorhanden,
+      {{ ergebnisse|selectattr('status', 'equalto', 'fehler')|list|length }} Fehler</summary>
+    <table style="margin-top:8px">
+      <tr><th>Datei</th><th>als</th><th>Liste</th><th>Status</th><th>Monat</th><th>Druck</th><th>Hinweis</th></tr>
+      {% for r in ergebnisse %}
+      <tr><td>{{ r.datei }}</td><td>{{ r.rolle or '' }}</td><td>{{ r.typ or '' }}</td>
+        <td><span class="badge {{ r.status }}">{{ {'ok':'importiert','fehler':'Fehler','duplikat':'schon vorhanden'}[r.status] }}</span></td>
+        <td>{{ (r.monate or [])|join(', ') }}</td><td>{{ r.druck|druck if r.druck else '' }}</td>
+        <td>{{ r.text or '' }}{% for w in r.warnungen or [] %}<div class="muted">⚠ {{ w }}</div>{% endfor %}</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+  {% if pruef %}<div class="warnbox"><strong>Bitte prüfen:</strong><ul class="notes">{% for p in pruef %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+</div>
+{% endif %}
+
+<div class="card" style="border:2px solid #1565c0">
+  <div class="flex" style="gap:12px;align-items:center"><div class="stepnr">7</div>
+    <h2 style="margin:0">Welche Dienstnehmer sollen berücksichtigt werden?</h2></div>
+  {% if a %}
+  <p class="muted" style="font-size:13px">Aufgerollte Dienstnehmer für die Abrechnung <strong>{{ a.lauf }} inkl. Aufrollungen</strong>. Angehakt = Differenz wird berücksichtigt. Haken entfernen, wenn die Aufrollung schon früher verrechnet wurde. Die Auswahl gilt für ÖGK-Abrechnung und Lohnartenliste gemeinsam und kann später jederzeit geändert werden.</p>
+  <form method="post" action="/auswahl" id="auswahlForm">
+    <div class="flex" style="gap:8px;margin-bottom:6px">
+      <button type="button" class="sec" id="alle">Alle anhaken</button>
+      <button type="button" class="sec" id="keine">Keine</button>
+    </div>
+    <table>
+      <tr><th style="width:40px"></th><th>Monat</th><th>DN</th><th>Name</th>
+        {% for s in a.spalten %}<th class="n">Diff. {{ s }}</th>{% endfor %}</tr>
+      {% for z in a.zeilen %}
+      <tr class="az{{ ' weg' if z.verrechnet }}">
+        <td><input type="checkbox" name="dn" value="{{ z.monat }}|{{ z.dn }}" {% if not z.verrechnet %}checked{% endif %} style="width:18px;height:18px"
+                   {% for s in a.spalten %} data-d{{ loop.index }}="{{ z.diffs.get(s, 0) }}"{% endfor %}></td>
+        <td>{{ z.monat }}</td><td>{{ z.dn }}</td><td>{{ z.name }}</td>
+        {% for s in a.spalten %}<td class="n {{ 'neg' if (z.diffs.get(s) or 0) < 0 }}">{{ z.diffs.get(s)|eur if z.diffs.get(s) is not none else '–' }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+      <tr style="font-weight:bold;border-top:2px solid #333"><td></td><td colspan="3">Summe berücksichtigt (<span id="anz"></span> DN-Monate)</td>
+        {% for s in a.spalten %}<td class="n" id="sum{{ loop.index }}">{{ a.summen[s]|eur }}</td>{% endfor %}</tr>
+    </table>
+    <div class="flex" style="gap:8px;margin-top:12px">
+      <button type="submit">Übernehmen und Auswertung erstellen</button>
+      <a class="btn sec" href="/">Abbrechen</a>
+    </div>
+  </form>
+  {% else %}
+  <p>Es gibt keine aufgerollten Dienstnehmer, die für die aktuelle Abrechnung abgefragt werden müssen.</p>
+  <a class="btn" href="/">Zur Übersicht</a>
+  {% endif %}
+</div>
+<style>
+  tr.az.weg td:not(:first-child) { color:#999; text-decoration:line-through; }
+  td.neg { color:#c62828; }
+</style>
+<script>
+  const boxes = Array.from(document.querySelectorAll('#auswahlForm input[name=dn]'));
+  const n = {{ (a.spalten|length) if a else 0 }};
+  const fmt = v => v.toLocaleString('de-AT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  function summe() {
+    for (let i = 1; i <= n; i++) {
+      let s = 0; boxes.forEach(b => { if (b.checked) s += parseFloat(b.dataset['d' + i] || 0); });
+      document.getElementById('sum' + i).textContent = fmt(Math.round(s * 100) / 100 || 0);
+    }
+    document.getElementById('anz') && (document.getElementById('anz').textContent = boxes.filter(b => b.checked).length + ' von ' + boxes.length);
+    boxes.forEach(b => b.closest('tr').classList.toggle('weg', !b.checked));
+  }
+  boxes.forEach(b => b.addEventListener('change', summe));
+  document.getElementById('alle')?.addEventListener('click', () => { boxes.forEach(b => b.checked = true); summe(); });
+  document.getElementById('keine')?.addEventListener('click', () => { boxes.forEach(b => b.checked = false); summe(); });
+  if (boxes.length) summe();
+</script>
+{% endblock %}

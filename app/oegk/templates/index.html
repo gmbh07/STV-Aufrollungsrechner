@@ -5,6 +5,7 @@
   {% if neu == 'archiviert' %}✔ Neue Abrechnung begonnen. Die bisherige ist unter <a href="/abrechnungen">Frühere Abrechnungen</a> archiviert.
   {% elif neu == 'papierkorb' %}✔ Neue Abrechnung begonnen. Die bisherige liegt im <a href="/abrechnungen#papierkorb">Papierkorb</a> und wird nach {{ papierkorb_tage }} Tagen gelöscht.
   {% elif neu == 'wiederhergestellt' %}✔ Frühere Abrechnung wiederhergestellt.
+  {% elif neu == 'auswahl' %}✔ Auswahl der Dienstnehmer übernommen – Auswertungen und Kontrollrechnung sind neu erstellt.
   {% else %}✔ Felder geleert.{% endif %}
 </div>
 {% endif %}
@@ -75,7 +76,7 @@
         <div class="stepnr">6</div>
         <div class="stepbody">
           <strong>Auswertung starten</strong>
-          <p class="muted" style="font-size:12px;margin:4px 0 8px" id="zaehler">Alle Belege werden eingelesen, alt/neu geprüft und die Auswertungen erstellt.</p>
+          <p class="muted" style="font-size:12px;margin:4px 0 8px" id="zaehler">Alle Belege werden eingelesen und alt/neu geprüft. Danach folgt die Auswahl der Dienstnehmer.</p>
           <div class="flex"><button id="start" type="submit" disabled>Auswertung starten</button>
           <button id="zurueck" class="sec" type="button">← Zurück</button></div>
         </div>
@@ -186,9 +187,10 @@
 </div>
 {% endif %}
 
-<div class="card">
+<div class="card" id="auswertungen">
   <div class="flex" style="justify-content:space-between"><h2 style="margin:0">Auswertungen – Export als Excel und PDF</h2>
     <div class="flex" style="gap:8px">
+      <a class="btn sec" href="/auswahl">Dienstnehmer auswählen</a>
       {% if auswertungen %}<a class="btn sec" href="/download-alle.zip">Alle als ZIP</a>{% endif %}
       <form action="/neu-erzeugen" method="post"><button class="sec" type="submit">Alle neu erzeugen</button></form>
     </div></div>

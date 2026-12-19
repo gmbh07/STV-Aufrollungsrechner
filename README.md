@@ -82,6 +82,9 @@ der VM unter `/srv/oegk/data` und gehören nicht ins Repository (siehe `.gitigno
 4. DN-Lohnartenliste **alt** ablegen
 5. DN-Lohnartenliste **neu** ablegen
 6. **Auswertung starten**
+7. **Dienstnehmer auswählen:** Es werden nur DN vorgeschlagen, bei denen sich durch die Aufrollung
+   etwas geändert hat. Angehakt = wird in der Abrechnung inkl. Aufrollungen berücksichtigt (Summe
+   wird live mitgerechnet). Später jederzeit über „Dienstnehmer auswählen“ änderbar.
 
 Felder dürfen leer bleiben. Das Tool prüft, ob die Belege im richtigen Feld liegen (Listenart) und ob
 die alten wirklich älter sind als die neuen (Druckzeitpunkt), und meldet Abweichungen.

@@ -134,6 +134,9 @@ async def upload(request: Request):
             pruef.append(f"{typ} {m}: nur ein alter Beleg hochgeladen – der neue fehlt (oder ist schon im Archiv).")
         elif g["neu"] and not g["alt"]:
             pruef.append(f"{typ} {m}: nur ein neuer Beleg hochgeladen – der alte fehlt (oder ist schon im Archiv).")
+    a = store.dn_auswahl()
+    if a and any(e.get("status") == "ok" for e in ergebnisse):
+        return render("auswahl.html", a=a, ergebnisse=ergebnisse, pruef=pruef)
     return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
                   eingang=store.LETZTE_EINGANG[:15], ergebnisse=ergebnisse, pruef=pruef,
                   offen=store.gruppiere_felder(store.offene_felder()), erledigt=store.gruppiere_felder(store.erledigte_felder()), kontrolle=store.kontrollrechnung())
@@ -227,6 +230,20 @@ async def download_zip(request: Request):
     name = f"Auswertungen_{datetime.now():%Y-%m-%d}.zip"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+async def auswahl(request: Request):
+    return render("auswahl.html", a=store.dn_auswahl(), ergebnisse=None, pruef=None)
+
+
+async def auswahl_speichern(request: Request):
+    form = await request.form()
+    gewaehlt = set()
+    for v in form.getlist("dn"):
+        m, _, dn = str(v).partition("|")
+        gewaehlt.add((m, dn))
+    store.dn_auswahl_setzen(gewaehlt)
+    return RedirectResponse("/?neu=auswahl#auswertungen", 303)
 
 
 async def neue_abrechnung(request: Request):
@@ -324,6 +341,8 @@ app = Starlette(
         Route("/korrektur", korrektur, methods=["POST"]),
         Route("/download-alle.zip", download_zip),
         Route("/neue-abrechnung", neue_abrechnung, methods=["POST"]),
+        Route("/auswahl", auswahl),
+        Route("/auswahl", auswahl_speichern, methods=["POST"]),
         Route("/abrechnungen", abrechnungen),
         Route("/abrechnungen/{art}/{name}/download/{datei}", abrechnung_download),
         Route("/abrechnungen/{art}/{name}/wiederherstellen", abrechnung_wiederherstellen, methods=["POST"]),

@@ -402,7 +402,50 @@ def verrechnet_umschalten(monat: str, dn: str) -> bool:
                                        encoding="utf-8")
         for key in listen():
             erzeuge_inkl_aufrollungen(key)
+        erzeuge_kontrollrechnung()
         return an
+
+
+def dn_auswahl() -> Optional[dict]:
+    """Abfrage „Welche Dienstnehmer sollen berücksichtigt werden?“ über alle Listenarten:
+    je aufgerolltem Monat + DN eine Zeile mit den Differenzen aus ÖGK und Lohnartenliste."""
+    zeilen: dict = {}
+    spalten, lauf = [], None
+    for key in listen():
+        pl = pruefliste(key)
+        if not pl:
+            continue
+        typ = key.split("/")[0]
+        label = f"{TYPES[typ]['titel']} {TYPES[typ]['labels'][TYPES[typ]['haupt']]}"
+        if label not in spalten:
+            spalten.append(label)
+        lauf = pl["monat"]
+        for e in pl["eintraege"]:
+            z = zeilen.setdefault((month_key(e["monat"]), int(e["dn"]) if e["dn"].isdigit() else 0, e["dn"]), {
+                "monat": e["monat"], "dn": e["dn"], "name": e["name"], "diffs": {}, "verrechnet": e["verrechnet"]})
+            z["diffs"][label] = e["diff"]
+    # nur Dienstnehmer vorschlagen, bei denen sich durch die Aufrollung tatsächlich etwas geändert hat
+    zeilen = {k: z for k, z in zeilen.items() if any(abs(v or 0) >= 0.005 for v in z["diffs"].values())}
+    if not zeilen:
+        return None
+    liste = [zeilen[k] for k in sorted(zeilen)]
+    summen = {s_: round(sum(z["diffs"].get(s_, 0) for z in liste if not z["verrechnet"]), 2) for s_ in spalten}
+    return {"lauf": lauf, "spalten": spalten, "zeilen": liste, "summen": summen}
+
+
+def dn_auswahl_setzen(beruecksichtigt: set[tuple[str, str]]) -> None:
+    """Alle DN der Abfrage, die NICHT angehakt sind, gelten als „bereits verrechnet“."""
+    a = dn_auswahl()
+    if not a:
+        return
+    with LOCK:
+        alle = {(z["monat"], z["dn"]) for z in a["zeilen"]}
+        v = (verrechnet() - alle) | (alle - beruecksichtigt)
+        _verrechnet_datei().write_text(json.dumps([{"monat": m, "dn": n} for m, n in sorted(v)], indent=1),
+                                       encoding="utf-8")
+        for key in listen():
+            erzeuge_inkl_aufrollungen(key)
+        erzeuge_kontrollrechnung()
 
 
 def pruefliste(key: str) -> Optional[dict]:

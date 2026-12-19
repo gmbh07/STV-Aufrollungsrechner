@@ -441,6 +441,47 @@ def auswertungen() -> list[Path]:
                   key=lambda p: p.name)
 
 
+def berichte() -> list[dict]:
+    """Auswertungen je Bericht gruppiert (Excel + PDF nebeneinander), mit lesbarem Titel."""
+    gruppen: dict[str, dict] = {}
+    for p in auswertungen():
+        g = gruppen.setdefault(p.stem, {"stem": p.stem, "titel": _titel(p.stem), "xlsx": None, "pdf": None,
+                                         "zeit": 0.0, "art": _art(p.stem)})
+        g["xlsx" if p.suffix == ".xlsx" else "pdf"] = p.name
+        g["zeit"] = max(g["zeit"], p.stat().st_mtime)
+    reihenfolge = {"inkl": 0, "diff": 1, "kontrolle": 2, "": 3}
+    return sorted(gruppen.values(), key=lambda g: (reihenfolge[g["art"]], g["titel"]))
+
+
+def _art(stem: str) -> str:
+    if "_inkl_Aufrollungen" in stem:
+        return "inkl"
+    if stem.endswith("_Differenzen_Aufrollung"):
+        return "diff"
+    if stem.startswith("Kontrollrechnung"):
+        return "kontrolle"
+    return ""
+
+
+def _titel(stem: str) -> str:
+    m = re.match(r"OEGK_(\w+?)_(\d{4})-(\d{2})_inkl_Aufrollungen$", stem)
+    if m:
+        return f"ÖGK-Abrechnung {m.group(3)}.{m.group(2)} inkl. Aufrollungen (Beitragskonto {m.group(1)})"
+    m = re.match(r"Lohnartenliste_(\d{4})-(\d{2})_inkl_Aufrollungen$", stem)
+    if m:
+        return f"DN-Lohnartenliste {m.group(2)}.{m.group(1)} inkl. Aufrollungen"
+    m = re.match(r"OEGK_(\w+?)_(\d{4})_Differenzen_Aufrollung$", stem)
+    if m:
+        return f"ÖGK-Abrechnung {m.group(2)} – Differenzen alt/neu (Beitragskonto {m.group(1)})"
+    m = re.match(r"Lohnartenliste_(\d{4})_Differenzen_Aufrollung$", stem)
+    if m:
+        return f"DN-Lohnartenliste {m.group(1)} – Differenzen alt/neu"
+    m = re.match(r"Kontrollrechnung_OEGK_Lohnarten_([\d-]+)$", stem)
+    if m:
+        return f"Kontrollrechnung ÖGK ↔ Lohnartenliste {m.group(1)}"
+    return stem.replace("_", " ")
+
+
 # ---------------------------------------------------------------- Eingangsordner
 def _stabil(p: Path, wartezeit: float = 3.0) -> bool:
     """Datei wird noch geschrieben? (Größe/Zeit seit letzter Änderung)"""

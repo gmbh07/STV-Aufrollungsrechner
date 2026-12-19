@@ -122,7 +122,9 @@
 
 {% if kontrolle %}
 <div class="card" id="kontrolle" style="border:2px solid {{ '#2e7d32' if not kontrolle.fehler else '#c62828' }}">
-  <h2>{{ '✔ Kontrollrechnung in Ordnung' if not kontrolle.fehler else '✘ Kontrollrechnung: ' ~ kontrolle.fehler ~ ' Fehler' }}</h2>
+  <div class="flex" style="justify-content:space-between"><h2 style="margin:0">{{ '✔ Kontrollrechnung in Ordnung' if not kontrolle.fehler else '✘ Kontrollrechnung: ' ~ kontrolle.fehler ~ ' Fehler' }}</h2>
+    <div>{% for b in auswertungen if b.art == 'kontrolle' %}{% if b.xlsx %}<a class="btn xl" href="/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}{% if b.pdf %}<a class="btn pdf" href="/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}{% endfor %}</div></div>
+  <div style="height:8px"></div>
   <p class="muted" style="font-size:13px;margin-top:-6px">ÖGK Gesamt{{ ' − E-Card' if kontrolle.ecard_abziehen }} muss SV-DN-Anteil + SV-DG-Anteil + MV-DG der DN-Lohnartenliste ergeben. E-Card nur im November, sonst muss sie 0 sein.</p>
   <table>
     <tr><th>Monat</th><th class="n">ÖGK Gesamt</th><th class="n">E-Card</th><th class="n">Lohnarten</th><th class="n">Differenz</th><th>Ergebnis</th></tr>
@@ -143,16 +145,24 @@
 {% endif %}
 
 <div class="card">
-  <div class="flex" style="justify-content:space-between"><h2 style="margin:0">Auswertungen</h2>
-    <form action="/neu-erzeugen" method="post"><button class="sec" type="submit">Alle neu erzeugen</button></form></div>
+  <div class="flex" style="justify-content:space-between"><h2 style="margin:0">Auswertungen – Export als Excel und PDF</h2>
+    <div class="flex" style="gap:8px">
+      {% if auswertungen %}<a class="btn sec" href="/download-alle.zip">Alle als ZIP</a>{% endif %}
+      <form action="/neu-erzeugen" method="post"><button class="sec" type="submit">Alle neu erzeugen</button></form>
+    </div></div>
   {% if auswertungen %}
   <table style="margin-top:10px">
-    {% for p in auswertungen %}
-    <tr><td><a href="/download/{{ p.name }}">{{ p.name }}</a></td>
-        <td class="muted n">{{ (p.stat().st_size/1024)|round(1) }} KB</td></tr>
+    <tr><th>Liste</th><th>erstellt</th><th style="text-align:right">Export</th></tr>
+    {% for b in auswertungen %}
+    <tr><td><strong>{{ b.titel }}</strong></td>
+        <td class="muted" style="font-size:12px;white-space:nowrap">{{ b.zeit|zeit }}</td>
+        <td style="text-align:right;white-space:nowrap">
+          {% if b.xlsx %}<a class="btn xl" href="/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}
+          {% if b.pdf %}<a class="btn pdf" href="/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}
+        </td></tr>
     {% endfor %}
   </table>
-  <p class="muted" style="font-size:12px;margin:8px 0 0">Pro Listenart (ÖGK je Beitragskonto, DN-Lohnartenliste) und Jahr eine Datei (Excel + PDF, A4 hoch). Je Monat wird die älteste mit der neuesten Version verglichen; wird eine weitere Liste importiert, wird die Auswertung automatisch neu erstellt.</p>
+  <p class="muted" style="font-size:12px;margin:8px 0 0">Alle Listen werden nach jedem Import automatisch neu erstellt (Excel mit festen Werten, PDF A4 hoch). Sie liegen zusätzlich in der Netzwerkfreigabe <code>OEGK-Auswertungen</code>.</p>
   {% else %}
   <p class="muted">Noch keine Auswertung. Sobald für einen Monat zwei unterschiedliche Versionen vorliegen, wird sie automatisch erstellt.</p>
   {% endif %}

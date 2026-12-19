@@ -30,6 +30,7 @@ TPL = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"),
                   autoescape=select_autoescape(["html"]))
 TPL.filters["eur"] = fmt
 TPL.filters["druck"] = lambda iso: datetime.fromisoformat(iso).strftime("%d.%m.%Y %H:%M") if iso else "–"
+TPL.filters["zeit"] = lambda ts: datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M") if ts else "–"
 MAX_UPLOAD = 20 * 1024 * 1024
 
 
@@ -76,7 +77,7 @@ def _uebersicht():
 
 
 async def index(request: Request):
-    return render("index.html", konten=_uebersicht(), auswertungen=store.auswertungen(),
+    return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
                   eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.offene_felder(),
                   kontrolle=store.kontrollrechnung())
 
@@ -130,7 +131,7 @@ async def upload(request: Request):
             pruef.append(f"{typ} {m}: nur ein alter Beleg hochgeladen – der neue fehlt (oder ist schon im Archiv).")
         elif g["neu"] and not g["alt"]:
             pruef.append(f"{typ} {m}: nur ein neuer Beleg hochgeladen – der alte fehlt (oder ist schon im Archiv).")
-    return render("index.html", konten=_uebersicht(), auswertungen=store.auswertungen(),
+    return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
                   eingang=store.LETZTE_EINGANG[:15], ergebnisse=ergebnisse, pruef=pruef,
                   offen=store.offene_felder(), kontrolle=store.kontrollrechnung())
 
@@ -209,6 +210,19 @@ async def download(request: Request):
     return Response("nicht gefunden", 404)
 
 
+async def download_zip(request: Request):
+    """Alle aktuellen Auswertungen (Excel + PDF) als ZIP."""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in store.auswertungen():
+            z.write(p, p.name)
+    name = f"Auswertungen_{datetime.now():%Y-%m-%d}.zip"
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 async def neu_erzeugen(request: Request):
     store.alle_neu_erzeugen()
     return RedirectResponse("/", 303)
@@ -269,6 +283,7 @@ app = Starlette(
         Route("/monat/{typ}/{konto}/{monat}/version/{vid}.pdf", version_pdf),
         Route("/monat/{typ}/{konto}/{monat}/verrechnet/{dn}", verrechnet_toggle, methods=["POST"]),
         Route("/korrektur", korrektur, methods=["POST"]),
+        Route("/download-alle.zip", download_zip),
         Route("/download/{name}", download),
         Route("/neu-erzeugen", neu_erzeugen, methods=["POST"]),
         Route("/update", update_seite),

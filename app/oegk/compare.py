@@ -18,6 +18,8 @@ def fmt(v: Optional[float]) -> str:
     """Deutsches Zahlenformat 1.234,56"""
     if v is None:
         return ""
+    if abs(v) < 0.005:
+        v = 0.0          # kein „-0,00“
     s = f"{v:,.2f}"
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 

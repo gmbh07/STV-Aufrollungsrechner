@@ -134,6 +134,11 @@ werden gespeichert (`/srv/oegk/data/korrekturen.json`) und in allen Auswertungen
 „inkl. Aufrollungen“ stehen ergänzte Werte in einer eigenen Zeile „Manuell ergänzt“. Solange eine
 Abfrage offen ist, trägt der Beleg einen roten Vermerk „PRÜFUNG OFFEN“.
 
+Bereits beantwortete Abfragen stehen darunter unter **„Bereits geprüfte Felder“**: Wert **ändern**
+oder **„Erneut prüfen“** (Entscheidung zurücknehmen, das Feld erscheint wieder als offene Abfrage).
+In der Kontrollrechnung führt jede fehlerhafte Zeile über „Feld prüfen“ bzw. „Liste prüfen“ zur
+Ursache; „↻ Erneut prüfen“ rechnet alles neu (passiert nach jeder Korrektur auch automatisch).
+
 ### Kontrollrechnung ÖGK ↔ Lohnartenliste
 
 Nach jeder Auswertung prüft das Tool je Monat (neueste Version beider Listen) und für den Beleg

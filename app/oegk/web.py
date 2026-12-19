@@ -80,7 +80,7 @@ def _uebersicht():
 
 async def index(request: Request):
     return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
-                  eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.offene_felder(),
+                  eingang=store.LETZTE_EINGANG[:15], ergebnisse=None, offen=store.offene_felder(), erledigt=store.erledigte_felder(),
                   neu=request.query_params.get("neu"),
                   kontrolle=store.kontrollrechnung())
 
@@ -136,7 +136,7 @@ async def upload(request: Request):
             pruef.append(f"{typ} {m}: nur ein neuer Beleg hochgeladen – der alte fehlt (oder ist schon im Archiv).")
     return render("index.html", konten=_uebersicht(), auswertungen=store.berichte(),
                   eingang=store.LETZTE_EINGANG[:15], ergebnisse=ergebnisse, pruef=pruef,
-                  offen=store.offene_felder(), kontrolle=store.kontrollrechnung())
+                  offen=store.offene_felder(), erledigt=store.erledigte_felder(), kontrolle=store.kontrollrechnung())
 
 
 def _key(request: Request) -> str:
@@ -189,6 +189,9 @@ async def verrechnet_toggle(request: Request):
 async def korrektur(request: Request):
     form = await request.form()
     key = f"{form['typ']}/{form['konto']}"
+    if form.get("aktion") == "erneut":
+        store.korrektur_setzen(key, form["monat"], form["dn"], form["spalte"], None, entfernen=True)
+        return RedirectResponse("/#felder", 303)
     if form.get("aktion") == "leer":
         wert = None
     else:
@@ -259,7 +262,9 @@ async def abrechnung_wiederherstellen(request: Request):
 
 async def neu_erzeugen(request: Request):
     store.alle_neu_erzeugen()
-    return RedirectResponse("/", 303)
+    form = await request.form()
+    ziel = str(form.get("zurueck", ""))
+    return RedirectResponse(f"/{ziel}" if ziel in ("#kontrolle", "#felder") else "/", 303)
 
 
 def _update_seite(**ctx) -> HTMLResponse:

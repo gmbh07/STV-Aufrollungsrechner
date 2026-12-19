@@ -243,10 +243,34 @@ def offene_felder() -> list[dict]:
     return out
 
 
-def korrektur_setzen(key: str, monat: str, dn: str, spalte: str, wert: Optional[float]) -> None:
+def erledigte_felder() -> list[dict]:
+    """Bereits beantwortete Abfragen zu leeren Feldern (zum erneuten Prüfen/Ändern)."""
+    out = []
+    for (key, monat, dn, spalte), wert in sorted(korrekturen().items()):
+        typ = key.split("/")[0]
+        if typ not in TYPES or key not in listen():
+            continue
+        name, werte = "", {}
+        for v in versionen(key, monat, roh=True):
+            for r in v.ab.rows:
+                if r.monat == monat and r.dn == dn:
+                    name = r.name
+                    werte = {TYPES[typ]["labels"][x]: r.get(x) for x in v.ab.cols}
+        out.append({"key": key, "typ": typ, "titel": TYPES[typ]["titel"], "monat": monat, "dn": dn, "name": name,
+                    "spalte": spalte, "label": TYPES[typ]["labels"].get(spalte, spalte), "werte": werte,
+                    "wert": wert})
+    return out
+
+
+def korrektur_setzen(key: str, monat: str, dn: str, spalte: str, wert: Optional[float],
+                     entfernen: bool = False) -> None:
+    """entfernen=True öffnet die Abfrage wieder (Feld gilt wieder als ungeprüft)."""
     with LOCK:
         korr = korrekturen()
-        korr[(key, monat, str(dn), spalte)] = wert
+        if entfernen:
+            korr.pop((key, monat, str(dn), spalte), None)
+        else:
+            korr[(key, monat, str(dn), spalte)] = wert
         _korr_datei().write_text(json.dumps(
             [{"key": k[0], "monat": k[1], "dn": k[2], "spalte": k[3], "wert": w} for k, w in sorted(korr.items(),
              key=lambda x: (x[0][0], x[0][1], x[0][2], x[0][3]))], indent=1, ensure_ascii=False), encoding="utf-8")
@@ -657,7 +681,7 @@ def kontrollrechnung() -> Optional[dict]:
                 og = ro.val("gesamt") if ro else 0.0
                 ec = ro.val("ecard") if ro else 0.0
                 lw = round(sum(rl.val(c) for c in LA_SUMME), 2) if rl else 0.0
-                diff = round(og - (ec if ECARD_ABZIEHEN else 0) - lw, 2)
+                diff = round(og - (ec if ECARD_ABZIEHEN else 0) - lw, 2) or 0.0
                 ecard_falsch = m[:2] != ECARD_MONAT and abs(ec) >= 0.005
                 if abs(diff) >= 0.005 or ecard_falsch:
                     hinweis = []
@@ -676,7 +700,7 @@ def kontrollrechnung() -> Optional[dict]:
             og = round(sum(r.val("gesamt") for r in o_rows.values()), 2)
             ec = round(sum(r.val("ecard") for r in o_rows.values()), 2)
             lw = round(sum(r.val(c) for r in l_rows.values() for c in LA_SUMME), 2)
-            diff = round(og - (ec if ECARD_ABZIEHEN else 0) - lw, 2)
+            diff = round(og - (ec if ECARD_ABZIEHEN else 0) - lw, 2) or 0.0
             ecard_falsch = m[:2] != ECARD_MONAT and abs(ec) >= 0.005
             ok_ = abs(diff) < 0.005 and not details and not ecard_falsch
             out["fehler"] += 0 if ok_ else 1
@@ -697,7 +721,7 @@ def kontrollrechnung() -> Optional[dict]:
         l_tot = dict(zip(l_cols, l_rows[-1][2]))
         og, ec = o_tot.get("gesamt") or 0.0, (o_tot.get("ecard") or 0.0)
         lw = round(sum(l_tot.get(c) or 0.0 for c in LA_SUMME), 2)
-        diff = round(og - (ec if ECARD_ABZIEHEN else 0) - lw, 2)
+        diff = round(og - (ec if ECARD_ABZIEHEN else 0) - lw, 2) or 0.0
         okk = abs(diff) < 0.005
         out["fehler"] += 0 if okk else 1
         out["inkl"].append({"monat": oe[1], "konto": ok.split("/")[1], "oegk": og, "ecard": ec, "la": lw,

@@ -104,9 +104,10 @@
   {% endif %}
 </div>
 
-{% if offen %}
-<div class="card" id="felder" style="border:2px solid #e0a800">
-  <h2>⚠ Leere Felder prüfen ({{ offen|length }})</h2>
+{% if offen or erledigt %}
+<div class="card" id="felder" style="border:2px solid {{ '#e0a800' if offen else '#d0d7de' }}">
+  <h2>{% if offen %}⚠ Leere Felder prüfen ({{ offen|length }}){% else %}✔ Leere Felder – alle geprüft{% endif %}</h2>
+  {% if offen %}
   <p class="muted" style="font-size:13px;margin-top:-6px">Bei diesen Dienstnehmern ist im PDF ein Feld leer, obwohl andere Beträge vorhanden sind. Bitte prüfen: Vorschlag übernehmen bzw. korrekten Wert eingeben, oder bestätigen, dass das Feld leer (= 0, nicht ergänzen) bleibt. Ergänzte Werte werden in den Belegen eigens ausgewiesen.</p>
   <table>
     <tr><th>Liste</th><th>Monat</th><th>DN</th><th>Name</th><th>Werte im PDF</th><th>leeres Feld</th><th>Wert</th></tr>
@@ -125,6 +126,28 @@
     </tr>
     {% endfor %}
   </table>
+  {% endif %}
+  {% if erledigt %}
+  <details {% if not offen %}open{% endif %} style="margin-top:12px">
+    <summary style="cursor:pointer;font-weight:bold">Bereits geprüfte Felder ({{ erledigt|length }}) – ändern oder erneut prüfen</summary>
+    <table style="margin-top:8px">
+      <tr><th>Liste</th><th>Monat</th><th>DN</th><th>Name</th><th>Feld</th><th>Entscheidung</th><th>ändern</th></tr>
+      {% for o in erledigt %}
+      <tr>
+        <td>{{ o.titel }}</td><td>{{ o.monat }}</td><td>{{ o.dn }}</td><td>{{ o.name }}</td><td><strong>{{ o.label }}</strong></td>
+        <td>{% if o.wert is none %}<span class="muted">leer gelassen (= 0)</span>{% else %}ergänzt: <strong>{{ o.wert|eur }}</strong>{% endif %}</td>
+        <td><form method="post" action="/korrektur" class="flex" style="gap:6px">
+          <input type="hidden" name="typ" value="{{ o.key.split('/')[0] }}"><input type="hidden" name="konto" value="{{ o.key.split('/')[1] }}">
+          <input type="hidden" name="monat" value="{{ o.monat }}"><input type="hidden" name="dn" value="{{ o.dn }}"><input type="hidden" name="spalte" value="{{ o.spalte }}">
+          <input name="wert" value="{{ o.wert|eur if o.wert is not none else '' }}" style="width:90px;text-align:right;font:inherit;padding:3px">
+          <button type="submit" name="aktion" value="wert">Ändern</button>
+          <button class="sec" type="submit" name="aktion" value="erneut" title="Entscheidung zurücknehmen – das Feld erscheint wieder oben als offene Abfrage">Erneut prüfen</button>
+        </form></td>
+      </tr>
+      {% endfor %}
+    </table>
+  </details>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -141,7 +164,8 @@
         <td class="n">{{ m.la|eur }}</td><td class="n">{{ m.diff|eur }}</td>
         <td style="font-weight:bold;color:{{ '#2e7d32' if m.ok else '#c62828' }}">{{ 'OK' if m.ok else 'FEHLER' }}</td></tr>
     {% for dd in m.details %}
-    <tr style="font-size:12px"><td></td><td colspan="5">DN {{ dd.dn }} {{ dd.name }}: Differenz {{ dd.diff|eur }}{% if dd.hinweis %} – {{ dd.hinweis }}{% endif %}</td></tr>
+    <tr style="font-size:12px"><td></td><td colspan="4">DN {{ dd.dn }} {{ dd.name }}: Differenz {{ dd.diff|eur }}{% if dd.hinweis %} – {{ dd.hinweis }}{% endif %}</td>
+      <td style="white-space:nowrap">{% if 'leer' in dd.hinweis %}<a class="btn sec" style="padding:2px 10px;font-size:12px" href="#felder">Feld prüfen</a>{% else %}<a class="btn sec" style="padding:2px 10px;font-size:12px" href="/monat/oegk/{{ m.konto }}/{{ m.monat }}">Liste prüfen</a>{% endif %}</td></tr>
     {% endfor %}
     {% endfor %}
     {% for i in kontrolle.inkl %}
@@ -149,6 +173,9 @@
         <td class="n">{{ i.diff|eur }}</td><td style="font-weight:bold;color:{{ '#2e7d32' if i.ok else '#c62828' }}">{{ 'OK' if i.ok else 'FEHLER' }}</td></tr>
     {% endfor %}
   </table>
+  <form method="post" action="/neu-erzeugen" style="margin-top:10px"><input type="hidden" name="zurueck" value="#kontrolle">
+    <button class="sec" type="submit">↻ Erneut prüfen</button>
+    <span class="muted" style="font-size:12px">Nach Korrekturen (leere Felder, schon verrechnet, gelöschte/neue Belege) werden Auswertungen und Kontrollrechnung ohnehin automatisch neu berechnet.</span></form>
 </div>
 {% endif %}
 

@@ -68,6 +68,8 @@
   .fgz { display:flex; align-items:center; gap:8px; padding:6px 12px; border-top:1px solid #e9edf1; }
   .fgl { flex:1; }
   a.btn.xl { background:#1d6f42; padding:4px 12px; font-size:13px; }
+  a.btn.vs { background:#fff; color:var(--acc); border:1px solid #9cb8d6; padding:3px 11px; font-size:13px; margin-right:4px; }
+  a.btn.vs:hover { background:#eef4fb; }
   a.btn.pdf { background:#b3261e; padding:4px 12px; font-size:13px; margin-left:4px; }
   .dzl li.dzf { list-style:none; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0; border-bottom:1px solid #e6ebf0; }
   .dzl { padding-left:0; }
@@ -109,6 +111,34 @@
 </dialog>
 {% endif %}
 <script>document.getElementById('btnNeu')?.addEventListener('click', () => document.getElementById('dlgNeu').showModal());</script>
+<dialog id="vorschau" style="border:0;border-radius:10px;padding:0;width:min(1100px,96vw);height:92vh;box-shadow:0 10px 40px rgba(0,0,0,.35)">
+  <div style="display:flex;flex-direction:column;height:100%">
+    <div class="flex" style="justify-content:space-between;padding:8px 12px;background:#12324f;color:#fff;gap:8px">
+      <strong id="vorschauTitel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></strong>
+      <span class="flex" style="gap:6px;flex-wrap:nowrap">
+        <a class="btn sec" id="vorschauTab" target="_blank" rel="noopener" style="padding:4px 10px;font-size:13px">In neuem Tab</a>
+        <a class="btn sec" id="vorschauDl" style="padding:4px 10px;font-size:13px">⬇ Herunterladen</a>
+        <button type="button" class="sec" style="padding:4px 10px;font-size:13px" onclick="document.getElementById('vorschau').close()">✕ Schließen</button>
+      </span>
+    </div>
+    <iframe id="vorschauFrame" title="Vorschau" style="flex:1;border:0;width:100%;background:#525659"></iframe>
+  </div>
+</dialog>
+<script>
+  // Vorschau: jedes Element mit data-vorschau="<PDF-Adresse>" öffnet das PDF im Fenster
+  document.addEventListener('click', ev => {
+    const el = ev.target.closest('[data-vorschau]');
+    if (!el) return;
+    ev.preventDefault();
+    const url = el.dataset.vorschau, sep = url.includes('?') ? '&' : '?';
+    document.getElementById('vorschauTitel').textContent = el.dataset.titel || decodeURIComponent(url.split('/').pop());
+    document.getElementById('vorschauFrame').src = url + sep + 'ansicht=1';
+    document.getElementById('vorschauTab').href = url + sep + 'ansicht=1';
+    document.getElementById('vorschauDl').href = url;
+    document.getElementById('vorschau').showModal();
+  });
+  document.getElementById('vorschau').addEventListener('close', () => { document.getElementById('vorschauFrame').src = 'about:blank'; });
+</script>
 <div class="layout">
 {% if menue %}<aside class="nav" id="nav">
   {% for abschnitt in menue %}

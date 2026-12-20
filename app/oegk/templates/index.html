@@ -162,7 +162,7 @@
 {% if kontrolle %}
 <div class="card" id="kontrolle" style="border:2px solid {{ '#2e7d32' if not kontrolle.fehler else '#c62828' }}">
   <div class="flex" style="justify-content:space-between"><h2 style="margin:0">{{ '✔ Kontrollrechnung in Ordnung' if not kontrolle.fehler else '✘ Kontrollrechnung: ' ~ kontrolle.fehler ~ ' Fehler' }}</h2>
-    <div>{% for b in auswertungen if b.art == 'kontrolle' %}{% if b.xlsx %}<a class="btn xl" href="/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}{% if b.pdf %}<a class="btn pdf" href="/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}{% endfor %}</div></div>
+    <div>{% for b in auswertungen if b.art == 'kontrolle' %}{% if b.pdf %}<a class="btn vs" href="/download/{{ b.pdf }}" data-vorschau="/download/{{ b.pdf }}" data-titel="{{ b.titel }}">👁 Vorschau</a>{% endif %}{% if b.xlsx %}<a class="btn xl" href="/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}{% if b.pdf %}<a class="btn pdf" href="/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}{% endfor %}</div></div>
   <div style="height:8px"></div>
   <p class="muted" style="font-size:13px;margin-top:-6px">ÖGK Gesamt{{ ' − E-Card' if kontrolle.ecard_abziehen }} muss SV-DN-Anteil + SV-DG-Anteil + MV-DG der DN-Lohnartenliste ergeben. E-Card nur im November, sonst muss sie 0 sein.</p>
   <table>
@@ -201,6 +201,7 @@
     <tr><td><strong>{{ b.titel }}</strong></td>
         <td class="muted" style="font-size:12px;white-space:nowrap">{{ b.zeit|zeit }}</td>
         <td style="text-align:right;white-space:nowrap">
+          {% if b.pdf %}<a class="btn vs" href="/download/{{ b.pdf }}" data-vorschau="/download/{{ b.pdf }}" data-titel="{{ b.titel }}">👁 Vorschau</a>{% endif %}
           {% if b.xlsx %}<a class="btn xl" href="/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}
           {% if b.pdf %}<a class="btn pdf" href="/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}
         </td></tr>

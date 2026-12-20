@@ -188,12 +188,20 @@ async def version_delete(request: Request):
     return RedirectResponse("/", 303)
 
 
+def _dispo(request: Request, p: Path | None = None) -> str:
+    """?ansicht=1 -> PDF im Browser anzeigen (Vorschau) statt herunterladen."""
+    if request.query_params.get("ansicht") == "1" and (p is None or p.suffix == ".pdf"):
+        return "inline"
+    return "attachment"
+
+
 async def version_pdf(request: Request):
     key, m, vid = _key(request), request.path_params["monat"], request.path_params["vid"]
     for v in store.versionen(key, m):
         if v.id == vid and v.pfad.exists():
             return FileResponse(v.pfad, media_type="application/pdf",
-                                filename=v.ab.dateiname if v.ab.dateiname.lower().endswith(".pdf") else f"{vid}.pdf")
+                                filename=v.ab.dateiname if v.ab.dateiname.lower().endswith(".pdf") else f"{vid}.pdf",
+                                content_disposition_type=_dispo(request))
     return Response("nicht gefunden", 404)
 
 
@@ -231,7 +239,7 @@ async def download(request: Request):
         if p.is_file():
             mt = "application/pdf" if p.suffix == ".pdf" else \
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            return FileResponse(p, media_type=mt, filename=p.name)
+            return FileResponse(p, media_type=mt, filename=p.name, content_disposition_type=_dispo(request, p))
     return Response("nicht gefunden", 404)
 
 
@@ -285,7 +293,7 @@ async def abrechnung_download(request: Request):
         return Response("nicht gefunden", 404)
     mt = "application/pdf" if p.suffix == ".pdf" else \
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    return FileResponse(p, media_type=mt, filename=p.name)
+    return FileResponse(p, media_type=mt, filename=p.name, content_disposition_type=_dispo(request, p))
 
 
 async def abrechnung_wiederherstellen(request: Request):

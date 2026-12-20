@@ -10,7 +10,7 @@
     {% for v in versionen %}
     <tr>
       <td>{{ v.ab.druck|druck }}</td>
-      <td><a href="/monat/{{ key }}/{{ monat }}/version/{{ v.id }}.pdf">{{ v.ab.dateiname }}</a></td>
+      <td><a href="/monat/{{ key }}/{{ monat }}/version/{{ v.id }}.pdf" data-vorschau="/monat/{{ key }}/{{ monat }}/version/{{ v.id }}.pdf" data-titel="{{ v.ab.dateiname }}" title="Vorschau öffnen">👁 {{ v.ab.dateiname }}</a></td>
       <td class="n">{{ v.ab.listensumme(monat).get(types[typ].haupt)|eur }}</td>
       <td class="n">{{ v.ab.rows|length }}</td>
       <td>{% if v.ab.warnungen %}<span class="badge warn" title="{{ v.ab.warnungen|join('\n') }}">{{ v.ab.warnungen|length }} Hinweis(e)</span>{% else %}<span class="badge ok">ok</span>{% endif %}</td>
@@ -28,7 +28,7 @@
   </form>
   {% endif %}
   {% if dateien %}
-  <p>Erstellt: {% for p in dateien %}<a href="/download/{{ p.name }}">{{ p.name }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
+  <p>Erstellt: {% for p in dateien %}<a href="/download/{{ p.name }}"{% if p.suffix == '.pdf' %} data-vorschau="/download/{{ p.name }}"{% endif %}>{{ '👁 ' if p.suffix == '.pdf' }}{{ p.name }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
   {% endif %}
 </div>
 

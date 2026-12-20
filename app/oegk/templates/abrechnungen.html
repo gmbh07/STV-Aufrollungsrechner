@@ -12,7 +12,7 @@
         {% for b in a.berichte %}
         <div class="flex" style="justify-content:space-between;gap:8px;padding:2px 0;flex-wrap:nowrap">
           <span>{{ b.titel }}</span>
-          <span style="white-space:nowrap">{% if b.xlsx %}<a class="btn xl" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}{% if b.pdf %}<a class="btn pdf" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}</span>
+          <span style="white-space:nowrap">{% if b.pdf %}<a class="btn vs" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.pdf }}" data-vorschau="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.pdf }}" data-titel="{{ b.titel }}">👁 Vorschau</a>{% endif %}{% if b.xlsx %}<a class="btn xl" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.xlsx }}">⬇ Excel</a>{% endif %}{% if b.pdf %}<a class="btn pdf" href="/abrechnungen/{{ art }}/{{ a.name }}/download/{{ b.pdf }}">⬇ PDF</a>{% endif %}</span>
         </div>
         {% else %}<span class="muted">keine</span>{% endfor %}
       </td>

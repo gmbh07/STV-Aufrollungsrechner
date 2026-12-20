@@ -421,7 +421,7 @@ def dn_auswahl() -> Optional[dict]:
             spalten.append(label)
         lauf = pl["monat"]
         for e in pl["eintraege"]:
-            z = zeilen.setdefault((month_key(e["monat"]), int(e["dn"]) if e["dn"].isdigit() else 0, e["dn"]), {
+            z = zeilen.setdefault((int(e["dn"]) if e["dn"].isdigit() else 0, e["dn"], month_key(e["monat"])), {
                 "monat": e["monat"], "dn": e["dn"], "name": e["name"], "diffs": {}, "verrechnet": e["verrechnet"]})
             z["diffs"][label] = e["diff"]
     # nur Dienstnehmer vorschlagen, bei denen sich durch die Aufrollung tatsächlich etwas geändert hat
@@ -430,7 +430,8 @@ def dn_auswahl() -> Optional[dict]:
         return None
     liste = [zeilen[k] for k in sorted(zeilen)]
     summen = {s_: round(sum(z["diffs"].get(s_, 0) for z in liste if not z["verrechnet"]), 2) for s_ in spalten}
-    return {"lauf": lauf, "spalten": spalten, "zeilen": liste, "summen": summen}
+    monate_ = sorted({z["monat"] for z in liste}, key=month_key)
+    return {"lauf": lauf, "spalten": spalten, "zeilen": liste, "summen": summen, "monate": monate_}
 
 
 def dn_auswahl_setzen(beruecksichtigt: set[tuple[str, str]]) -> None:

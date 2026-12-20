@@ -27,22 +27,30 @@
   {% if a %}
   <p class="muted" style="font-size:13px">Aufgerollte Dienstnehmer für die Abrechnung <strong>{{ a.lauf }} inkl. Aufrollungen</strong>. Angehakt = Differenz wird berücksichtigt. Haken entfernen, wenn die Aufrollung schon früher verrechnet wurde. Die Auswahl gilt für ÖGK-Abrechnung und Lohnartenliste gemeinsam und kann später jederzeit geändert werden.</p>
   <form method="post" action="/auswahl" id="auswahlForm">
-    <div class="flex" style="gap:8px;margin-bottom:6px">
-      <button type="button" class="sec" id="alle">Alle anhaken</button>
-      <button type="button" class="sec" id="keine">Keine</button>
+    <div class="flex" style="gap:10px;margin-bottom:8px;flex-wrap:wrap;align-items:flex-end">
+      <label style="font-size:12px">Suche (DN oder Name)<br><input id="fSuche" type="search" placeholder="z. B. 14 oder Fank" style="font:inherit;padding:4px;width:180px"></label>
+      <label style="font-size:12px">Monat<br><select id="fMonat" style="font:inherit;padding:4px"><option value="">alle</option>
+        {% for m in a.monate %}<option>{{ m }}</option>{% endfor %}</select></label>
+      <label style="font-size:12px">Status<br><select id="fStatus" style="font:inherit;padding:4px">
+        <option value="">alle</option><option value="an">berücksichtigt</option><option value="aus">nicht berücksichtigt</option></select></label>
+      <button type="button" class="sec" id="fReset">Filter zurücksetzen</button>
+      <span style="flex:1"></span>
+      <button type="button" class="sec" id="alle">Sichtbare anhaken</button>
+      <button type="button" class="sec" id="keine">Sichtbare abhaken</button>
     </div>
+    <p class="muted" id="fInfo" style="font-size:12px;margin:0 0 4px"></p>
     <table>
-      <tr><th style="width:40px"></th><th>Monat</th><th>DN</th><th>Name</th>
-        {% for s in a.spalten %}<th class="n">Diff. {{ s }}</th>{% endfor %}</tr>
+      <tr id="kopf"><th style="width:40px"></th><th class="sort" data-k="monat">Monat</th><th class="sort" data-k="dn">DN</th><th class="sort" data-k="name">Name</th>
+        {% for s in a.spalten %}<th class="n sort" data-k="d{{ loop.index }}">Diff. {{ s }}</th>{% endfor %}</tr>
       {% for z in a.zeilen %}
-      <tr class="az{{ ' weg' if z.verrechnet }}">
+      <tr class="az{{ ' weg' if z.verrechnet }}" data-monat="{{ z.monat[3:] }}{{ z.monat[:2] }}" data-mtxt="{{ z.monat }}" data-dn="{{ z.dn }}" data-name="{{ z.name|lower }}"{% for s in a.spalten %} data-d{{ loop.index }}="{{ z.diffs.get(s, 0) }}"{% endfor %}>
         <td><input type="checkbox" name="dn" value="{{ z.monat }}|{{ z.dn }}" {% if not z.verrechnet %}checked{% endif %} style="width:18px;height:18px"
                    {% for s in a.spalten %} data-d{{ loop.index }}="{{ z.diffs.get(s, 0) }}"{% endfor %}></td>
         <td>{{ z.monat }}</td><td>{{ z.dn }}</td><td>{{ z.name }}</td>
         {% for s in a.spalten %}<td class="n {{ 'neg' if (z.diffs.get(s) or 0) < 0 }}">{{ z.diffs.get(s)|eur if z.diffs.get(s) is not none else '–' }}</td>{% endfor %}
       </tr>
       {% endfor %}
-      <tr style="font-weight:bold;border-top:2px solid #333"><td></td><td colspan="3">Summe berücksichtigt (<span id="anz"></span> DN-Monate)</td>
+      <tr id="summe" style="font-weight:bold;border-top:2px solid #333"><td></td><td colspan="3">Summe berücksichtigt (<span id="anz"></span> DN-Monate, unabhängig vom Filter)</td>
         {% for s in a.spalten %}<td class="n" id="sum{{ loop.index }}">{{ a.summen[s]|eur }}</td>{% endfor %}</tr>
     </table>
     <div class="flex" style="gap:8px;margin-top:12px">
@@ -57,6 +65,11 @@
 </div>
 <style>
   tr.az.weg td:not(:first-child) { color:#999; text-decoration:line-through; }
+  th.sort { cursor:pointer; user-select:none; white-space:nowrap; }
+  th.sort:hover { background:#e3e9f0; }
+  th.sort::after { content:" ⇅"; color:#aab3bc; font-size:11px; }
+  th.sort.asc::after { content:" ▲"; color:var(--acc); }
+  th.sort.desc::after { content:" ▼"; color:var(--acc); }
   td.neg { color:#c62828; }
 </style>
 <script>
@@ -71,9 +84,52 @@
     document.getElementById('anz') && (document.getElementById('anz').textContent = boxes.filter(b => b.checked).length + ' von ' + boxes.length);
     boxes.forEach(b => b.closest('tr').classList.toggle('weg', !b.checked));
   }
-  boxes.forEach(b => b.addEventListener('change', summe));
-  document.getElementById('alle')?.addEventListener('click', () => { boxes.forEach(b => b.checked = true); summe(); });
-  document.getElementById('keine')?.addEventListener('click', () => { boxes.forEach(b => b.checked = false); summe(); });
-  if (boxes.length) summe();
+  boxes.forEach(b => b.addEventListener('change', () => { summe(); if (typeof filtern === 'function' && document.getElementById('fStatus').value) filtern(); }));
+  document.getElementById('alle')?.addEventListener('click', () => { boxes.forEach(b => { if (!b.closest('tr').hidden) b.checked = true; }); summe(); filtern(); });
+  document.getElementById('keine')?.addEventListener('click', () => { boxes.forEach(b => { if (!b.closest('tr').hidden) b.checked = false; }); summe(); filtern(); });
+  // ---------- Filter und Sortierung (Standard: DN, dann Monat aufsteigend)
+  const tbody = boxes.length ? boxes[0].closest('tbody') || boxes[0].closest('table') : null;
+  const zeilen = Array.from(document.querySelectorAll('tr.az'));
+  let sortK = 'dn', sortDir = 1;
+  function wert(tr, k) {
+    if (k === 'dn') return parseInt(tr.dataset.dn, 10) || 0;
+    if (k === 'monat') return parseInt(tr.dataset.monat, 10) || 0;
+    if (k === 'name') return tr.dataset.name;
+    return parseFloat(tr.dataset[k] || 0);
+  }
+  function sortieren() {
+    zeilen.sort((a, b) => {
+      const x = wert(a, sortK), y = wert(b, sortK);
+      let c = x < y ? -1 : x > y ? 1 : 0;
+      if (!c) c = (wert(a, 'dn') - wert(b, 'dn')) || (wert(a, 'monat') - wert(b, 'monat'));
+      return c * (c && (x !== y) ? sortDir : 1);
+    });
+    const ende = document.getElementById('summe');
+    zeilen.forEach(tr => ende.parentNode.insertBefore(tr, ende));
+    document.querySelectorAll('th.sort').forEach(th => { th.classList.remove('asc', 'desc');
+      if (th.dataset.k === sortK) th.classList.add(sortDir > 0 ? 'asc' : 'desc'); });
+  }
+  function filtern() {
+    const q = document.getElementById('fSuche').value.trim().toLowerCase();
+    const m = document.getElementById('fMonat').value, st = document.getElementById('fStatus').value;
+    let n = 0;
+    zeilen.forEach(tr => {
+      const b = tr.querySelector('input[name=dn]');
+      const ok = (!q || tr.dataset.dn === q || tr.dataset.dn.startsWith(q) || tr.dataset.name.includes(q))
+        && (!m || tr.dataset.mtxt === m) && (!st || (st === 'an') === b.checked);
+      tr.hidden = !ok; if (ok) n++;
+    });
+    document.getElementById('fInfo').textContent = n === zeilen.length ? zeilen.length + ' Einträge' : n + ' von ' + zeilen.length + ' Einträgen angezeigt (Filter aktiv)';
+  }
+  document.querySelectorAll('th.sort').forEach(th => th.addEventListener('click', () => {
+    if (sortK === th.dataset.k) sortDir = -sortDir; else { sortK = th.dataset.k; sortDir = 1; }
+    sortieren();
+  }));
+  ['fSuche', 'fMonat', 'fStatus'].forEach(id => document.getElementById(id)?.addEventListener('input', filtern));
+  document.getElementById('fReset')?.addEventListener('click', () => {
+    document.getElementById('fSuche').value = ''; document.getElementById('fMonat').value = ''; document.getElementById('fStatus').value = '';
+    sortK = 'dn'; sortDir = 1; sortieren(); filtern();
+  });
+  if (boxes.length) { summe(); sortieren(); filtern(); }
 </script>
 {% endblock %}

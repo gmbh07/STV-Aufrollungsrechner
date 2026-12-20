@@ -4,14 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% block head %}{% endblock %}
-<title>{% block title %}ÖGK-Differenzauswertung{% endblock %}</title>
+<title>{% block title %}STV-Aufrollungsrechner{% endblock %}</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --line:#dde1e6; --text:#1d2329; --muted:#66707a; --acc:#0b5cad; --neg:#b3261e; --ok:#1e7b34; --warn:#a15c00; }
   * { box-sizing:border-box; }
   body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
   header { background:#12324f; color:#fff; padding:14px 24px; display:flex; align-items:center; gap:16px; }
   header a { color:#fff; text-decoration:none; font-weight:600; font-size:16px; }
-  main { max-width:1150px; margin:0 auto; padding:20px 24px 60px; }
+  main { flex:1; min-width:0; max-width:1150px; padding:20px 24px 60px; }
+  .layout { display:flex; align-items:flex-start; }
+  aside.nav { width:230px; flex:0 0 230px; background:#fff; border-right:1px solid var(--line); min-height:calc(100vh - 52px);
+              position:sticky; top:0; padding:12px 0 30px; max-height:100vh; overflow:auto; }
+  aside.nav h4 { margin:14px 18px 4px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  aside.nav a, aside.nav span.dis { display:flex; gap:10px; align-items:center; padding:7px 18px; color:var(--text); text-decoration:none; font-size:14px; border-left:3px solid transparent; }
+  aside.nav a:hover { background:#eef3f9; }
+  aside.nav a.aktiv { background:#e6effa; border-left-color:var(--acc); color:var(--acc); font-weight:600; }
+  aside.nav span.dis { color:#9aa3ab; font-style:italic; }
+  aside.nav .ic { width:18px; text-align:center; }
+  #navToggle { display:none; background:none; border:1px solid #6c86a0; color:#fff; padding:3px 9px; }
+  @media (max-width: 900px) {
+    #navToggle { display:inline-block; }
+    .hsub { display:none; }
+    aside.nav { position:fixed; left:0; top:52px; z-index:20; transform:translateX(-100%); transition:transform .2s; box-shadow:2px 0 12px rgba(0,0,0,.15); min-height:calc(100vh - 52px); }
+    aside.nav.offen { transform:none; }
+  }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; margin-bottom:18px; }
   h2 { font-size:16px; margin:0 0 12px; }
   h3 { font-size:14px; margin:14px 0 8px; }
@@ -61,10 +77,9 @@
 </style>
 </head>
 <body>
-<header><a href="/">ÖGK-Differenzauswertung</a><span class="muted" style="color:#b8c7d6">Aufrollungen alt/neu vergleichen</span><span style="margin-left:auto;display:flex;gap:14px;align-items:center">
+<header><button type="button" id="navToggle" title="Menü">☰</button><a href="/">STV-Aufrollungsrechner</a><span class="muted hsub" style="color:#b8c7d6">ÖGK-Differenzauswertung · Aufrollungen alt/neu</span><span style="margin-left:auto;display:flex;gap:14px;align-items:center">
   <button type="button" id="btnNeu" style="background:#fff;color:#12324f;font-weight:bold">＋ Neue Abrechnung</button>
-  <a href="/abrechnungen" style="font-weight:normal;font-size:13px">Frühere Abrechnungen</a>
-  <a href="/update" style="font-weight:normal;font-size:13px">Update</a></span></header>
+</span></header>
 <dialog id="dlgNeu" style="border:0;border-radius:10px;padding:22px 24px;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.3)">
   <form method="post" action="/neue-abrechnung">
     <h2 style="margin-top:0">Neue Abrechnung beginnen?</h2>
@@ -90,6 +105,40 @@
   </form>
 </dialog>
 <script>document.getElementById('btnNeu').addEventListener('click', () => document.getElementById('dlgNeu').showModal());</script>
+<div class="layout">
+<aside class="nav" id="nav">
+  {% for abschnitt in menue %}
+  <h4>{{ abschnitt.titel }}</h4>
+  {% for e in abschnitt.eintraege %}
+    {% if e.href %}<a href="{{ e.href }}"{% if e.id %} id="{{ e.id }}"{% endif %}><span class="ic">{{ e.icon }}</span>{{ e.label }}</a>
+    {% else %}<span class="dis"><span class="ic">{{ e.icon }}</span>{{ e.label }}</span>{% endif %}
+  {% endfor %}
+  {% endfor %}
+</aside>
 <main>{% block content %}{% endblock %}</main>
+</div>
+<script>
+  (function () {
+    const nav = document.getElementById('nav');
+    document.getElementById('navToggle').addEventListener('click', () => nav.classList.toggle('offen'));
+    function markieren() {
+      const p = location.pathname, h = location.hash;
+      let best = null;
+      nav.querySelectorAll('a[href]').forEach(a => {
+        a.classList.remove('aktiv');
+        const u = new URL(a.getAttribute('href'), location.href);
+        if (a.id === 'menuNeu') return;
+        if (u.pathname === p && (u.hash === h || (!best && !u.hash && !h))) best = a;
+        if (!best && u.pathname === p && p !== '/' ) best = a;
+      });
+      if (!best && p === '/') best = nav.querySelector('a[href="/#import"]');
+      if (best) best.classList.add('aktiv');
+    }
+    window.addEventListener('hashchange', markieren); markieren();
+    const neu = document.getElementById('menuNeu');
+    if (neu) neu.addEventListener('click', ev => { ev.preventDefault(); document.getElementById('dlgNeu').showModal(); });
+    nav.querySelectorAll('a[href]').forEach(a => a.addEventListener('click', () => nav.classList.remove('offen')));
+  })();
+</script>
 </body>
 </html>

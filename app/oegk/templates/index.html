@@ -10,7 +10,7 @@
 </div>
 {% endif %}
 
-<div class="card">
+<div class="card" id="import">
   <h2>Belege importieren</h2>
   <form id="upform" action="/upload" method="post" enctype="multipart/form-data">
     <div class="steps" id="teilA">
@@ -213,7 +213,7 @@
 </div>
 
 {% for k in konten %}
-<div class="card">
+<div class="card" id="liste-{{ k.typ }}-{{ k.konto }}">
   <h2>{{ k.titel }}{% if k.firma %} · {{ k.firma }}{% endif %}{% if k.konto != '-' %} · Beitragskonto {{ k.konto }}{% endif %}</h2>
   <table>
     <tr><th>Monat</th><th>Versionen (Druckzeitpunkt)</th><th class="n">Diff. {{ k.haupt_label }}</th><th class="n">betroffene DN</th><th></th></tr>

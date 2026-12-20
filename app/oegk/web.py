@@ -19,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import store, update
+from . import menu, store, update
 from .compare import fmt
 from .parser import TYPES
 
@@ -37,6 +37,7 @@ MAX_UPLOAD = 20 * 1024 * 1024
 def render(name: str, **ctx) -> HTMLResponse:
     ctx.setdefault("types", TYPES)
     ctx.setdefault("hat_daten", store._hat_daten())
+    ctx.setdefault("menue", menu.menue())
     ctx.setdefault("papierkorb_tage", store.PAPIERKORB_TAGE)
     return HTMLResponse(TPL.get_template(name).render(**ctx))
 

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import asyncio
 import contextlib
+import contextvars
 import binascii
 import logging
 import os
@@ -10,6 +12,7 @@ import secrets
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.applications import Starlette
@@ -19,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import menu, store, update
+from . import auth, menu, store, update
 from .compare import fmt
 from .parser import TYPES
 
@@ -34,28 +37,40 @@ TPL.filters["zeit"] = lambda ts: datetime.fromtimestamp(ts).strftime("%d.%m.%Y %
 MAX_UPLOAD = 20 * 1024 * 1024
 
 
-def render(name: str, **ctx) -> HTMLResponse:
+def render(name: str, status: int = 200, **ctx) -> HTMLResponse:
+    user = AKTUELL.get()
+    ctx.setdefault("user", user)
+    ctx.setdefault("darf", lambda r: auth.darf(user, r))
     ctx.setdefault("types", TYPES)
     ctx.setdefault("hat_daten", store._hat_daten())
-    ctx.setdefault("menue", menu.menue())
+    ctx.setdefault("menue", menu.menue(user) if user else [])
     ctx.setdefault("papierkorb_tage", store.PAPIERKORB_TAGE)
-    return HTMLResponse(TPL.get_template(name).render(**ctx))
+    return HTMLResponse(TPL.get_template(name).render(**ctx), status_code=status)
 
 
-class BasicAuth(BaseHTTPMiddleware):
+AKTUELL: contextvars.ContextVar = contextvars.ContextVar("benutzer", default=None)
+
+
+class Anmeldung(BaseHTTPMiddleware):
+    """Prüft Anmeldung (Sitzungs-Cookie) und Rechte je Pfad (auth.PFADE)."""
     async def dispatch(self, request, call_next):
-        user, pw = os.environ.get("OEGK_USER"), os.environ.get("OEGK_PASS")
-        if not user or not pw or request.url.path == "/health":
+        recht = auth.recht_fuer(request.url.path)
+        user = auth.sitzung_lesen(request.cookies.get(auth.COOKIE))
+        AKTUELL.set(user)
+        request.state.user = user
+        if recht is None:
             return await call_next(request)
-        auth = request.headers.get("authorization", "")
-        if auth.lower().startswith("basic "):
-            try:
-                u, _, p = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
-                if secrets.compare_digest(u, user) and secrets.compare_digest(p, pw):
-                    return await call_next(request)
-            except (binascii.Error, UnicodeDecodeError):
-                pass
-        return Response("Anmeldung erforderlich", 401, {"WWW-Authenticate": 'Basic realm="OEGK"'})
+        if user is None:
+            if request.method == "GET":
+                return RedirectResponse(f"/login?weiter={quote(request.url.path)}", 303)
+            return Response("Anmeldung erforderlich", 401)
+        if not auth.darf(user, recht):
+            if request.url.path == "/" and auth.startseite(user) != "/":
+                return RedirectResponse(auth.startseite(user), 303)
+            return render("hinweis.html", titel="Keine Berechtigung",
+                          text=f"Für diesen Bereich fehlt das Recht „{auth.RECHTE.get(recht, recht)}“. "
+                               f"Bitte beim Administrator anfragen.", status=403)
+        return await call_next(request)
 
 
 def _uebersicht():
@@ -318,6 +333,75 @@ async def update_offline(request: Request):
     return RedirectResponse("/update", 303)
 
 
+# ---------------------------------------------------------------- Anmeldung / Benutzer
+def _weiter(w: str) -> str:
+    return w if w.startswith("/") and not w.startswith("//") else "/"
+
+
+async def login(request: Request):
+    if request.method == "GET":
+        return render("login.html", weiter=_weiter(request.query_params.get("weiter", "/")), fehler=None)
+    form = await request.form()
+    user = auth.anmelden(str(form.get("name", "")).strip().lower(), str(form.get("passwort", "")))
+    weiter = _weiter(str(form.get("weiter", "/")))
+    if not user:
+        await asyncio.sleep(1.5)  # bremst Passwort-Raten
+        log.warning("Anmeldung fehlgeschlagen: %s", str(form.get("name", ""))[:40])
+        return render("login.html", weiter=weiter, fehler="Benutzername oder Passwort falsch.", status=401)
+    log.info("Anmeldung: %s", user["name"])
+    if weiter == "/" or not auth.darf(user, auth.recht_fuer(weiter)):
+        weiter = auth.startseite(user)
+    r = RedirectResponse(weiter, 303)
+    r.set_cookie(auth.COOKIE, auth.sitzung_erstellen(user), max_age=auth.SITZUNG_STUNDEN * 3600,
+                 httponly=True, samesite="strict", secure=request.url.scheme == "https")
+    return r
+
+
+async def logout(request: Request):
+    r = RedirectResponse("/login", 303)
+    r.delete_cookie(auth.COOKIE)
+    return r
+
+
+async def benutzer_seite(request: Request):
+    return render("benutzer.html", liste=auth.benutzerliste(), rechte=auth.RECHTE,
+                  meldung=request.query_params.get("m"), fehler=request.query_params.get("f"))
+
+
+async def benutzer_speichern(request: Request):
+    form = await request.form()
+    name = str(form.get("name", "")).strip().lower()
+    if form.get("aktion") == "loeschen":
+        if name == request.state.user["name"]:
+            return RedirectResponse("/benutzer?f=" + quote("Den eigenen Benutzer kann man nicht löschen."), 303)
+        auth.loeschen(name)
+        return RedirectResponse("/benutzer?m=" + quote(f"Benutzer „{name}“ gelöscht."), 303)
+    rechte = form.getlist("rechte")
+    if name == request.state.user["name"] and "admin" not in rechte:
+        return RedirectResponse("/benutzer?f=" + quote("Das eigene Admin-Recht kann man nicht entfernen."), 303)
+    fehler = auth.anlegen_oder_aendern(name, str(form.get("anzeige", "")), [str(r) for r in rechte],
+                                       str(form.get("passwort", "")) or None, form.get("aktiv") == "1",
+                                       neu=form.get("aktion") == "neu")
+    if fehler:
+        return RedirectResponse("/benutzer?f=" + quote(fehler), 303)
+    return RedirectResponse("/benutzer?m=" + quote(f"Benutzer „{name}“ gespeichert."), 303)
+
+
+async def konto(request: Request):
+    meldung = fehler = None
+    if request.method == "POST":
+        form = await request.form()
+        if form.get("neu") != form.get("neu2"):
+            fehler = "Die beiden neuen Passwörter stimmen nicht überein."
+        else:
+            fehler = auth.passwort_aendern(request.state.user["name"], str(form.get("alt", "")), str(form.get("neu", "")))
+        if not fehler:
+            r = RedirectResponse("/login", 303)
+            r.delete_cookie(auth.COOKIE)
+            return r
+    return render("konto.html", rechte=auth.RECHTE, meldung=meldung, fehler=fehler)
+
+
 async def health(request: Request):
     return Response("ok")
 
@@ -354,8 +438,13 @@ app = Starlette(
         Route("/update/online", update_online, methods=["POST"]),
         Route("/update/offline", update_offline, methods=["POST"]),
         Route("/health", health),
+        Route("/login", login, methods=["GET", "POST"]),
+        Route("/logout", logout),
+        Route("/konto", konto, methods=["GET", "POST"]),
+        Route("/benutzer", benutzer_seite),
+        Route("/benutzer", benutzer_speichern, methods=["POST"]),
     ],
-    middleware=[Middleware(BasicAuth)],
+    middleware=[Middleware(Anmeldung)],
     lifespan=lifespan,
 )
 

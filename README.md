@@ -90,7 +90,7 @@ Felder dürfen leer bleiben. Das Tool prüft, ob die Belege im richtigen Feld li
 die alten wirklich älter sind als die neuen (Druckzeitpunkt), und meldet Abweichungen.
 
 **Variante B – Netzwerkordner:** PDFs nach `\\<IP der VM>\OEGK-Eingang` kopieren
-(Benutzer/Passwort wie Weboberfläche). Sie werden innerhalb von ca. 10 Sekunden importiert
+(Benutzer/Passwort des Administrator-Zugangs aus der Installation). Sie werden innerhalb von ca. 10 Sekunden importiert
 und aus dem Eingang entfernt. Nicht lesbare Dateien landen mit Fehlerbeschreibung in `OEGK-Fehler`.
 
 Die Auswertungen liegen danach in `\\<IP der VM>\OEGK-Auswertungen` bzw. in der Weboberfläche:
@@ -158,6 +158,29 @@ und ergänzte Felder für die nächste Abrechnung. Vorher kommt die Abfrage, ob 
 **Ja** → dauerhaft unter „Frühere Abrechnungen“ (Excel/PDF abrufbar, wiederherstellbar);
 **Nein** → Papierkorb, nach 30 Tagen gelöscht (`OEGK_PAPIERKORB_TAGE`), bis dahin wiederherstellbar.
 Ablage in der VM: `/srv/oegk/data/abgeschlossen/` bzw. `/srv/oegk/data/papierkorb/`.
+
+### Benutzer und Rechte
+
+Anmeldung über die Anmeldeseite (Abmelden oben rechts). Der Zugang aus der Installation
+(`OEGK_USER`/`OEGK_PASS` in `/etc/oegk/oegk.env`) ist immer Administrator und zugleich der
+Zugang zur Netzwerkfreigabe. Weitere Benutzer legt man unter **Verwaltung → Benutzerverwaltung** an
+und vergibt je Benutzer die Rechte:
+
+| Recht | erlaubt |
+|---|---|
+| Aufrollungsrechner | Belege importieren, Dienstnehmer auswählen, leere Felder, Kontrollrechnung, aktuelle Auswertungen |
+| Neue Abrechnung | aktuelle Abrechnung archivieren bzw. in den Papierkorb legen |
+| Frühere Abrechnungen | archivierte Abrechnungen ansehen, herunterladen, wiederherstellen |
+| Update | Programm-Updates |
+| Admin | Benutzerverwaltung, umfasst alle Rechte |
+
+Das Menü zeigt nur erlaubte Bereiche; direkte Aufrufe ohne Recht werden abgewiesen.
+Passwörter werden nur als Hash gespeichert (`/srv/oegk/data/benutzer.json`), jeder kann sein
+Passwort unter „Mein Konto“ ändern. Neue Berechnungen bekommen ein eigenes Recht (`app/oegk/auth.py`).
+
+### Seitenmenü
+
+Ein Klick im Menü zeigt nur diesen Bereich; **„Übersicht (alle Bereiche)“** zeigt alles auf einer Seite.
 
 ## Update (online und offline)
 

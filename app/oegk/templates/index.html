@@ -248,7 +248,7 @@
 {% endfor %}
 
 {% if eingang %}
-<div class="card">
+<div class="card" id="eingang">
   <h2>Zuletzt aus dem Eingangsordner</h2>
   <table>
     {% for r in eingang %}
@@ -315,5 +315,34 @@
   document.getElementById('zurueckOben').addEventListener('click', zurueck);
   document.getElementById('upform').addEventListener('submit', () => { start.disabled = true; start.textContent = 'Wird ausgewertet …'; });
   refresh();
+</script>
+<div class="card" id="leer" hidden>
+  <h2 id="leerTitel"></h2>
+  <p class="muted" id="leerText"></p>
+</div>
+<script>
+  // Seitenmenü: es wird nur der gewählte Bereich angezeigt, „Übersicht“ zeigt alle Bereiche
+  (function () {
+    const bereiche = Array.from(document.querySelectorAll('main > .card[id]')).filter(c => c.id !== 'leer');
+    const leer = document.getElementById('leer');
+    const texte = {
+      '#felder': ['Leere Felder prüfen', 'Keine leeren Felder – es gibt nichts zu prüfen.'],
+      '#kontrolle': ['Kontrollrechnung', 'Noch keine Kontrollrechnung – dafür werden ÖGK-Abrechnung und DN-Lohnartenliste desselben Monats benötigt.'],
+      '#eingang': ['Eingangsordner', 'Noch keine Dateien aus dem Eingangsordner.']};
+    function zeige() {
+      let h = location.hash || '#import';
+      if (h === '#uebersicht') { bereiche.forEach(c => c.hidden = false); leer.hidden = true; return; }
+      let treffer = false;
+      bereiche.forEach(c => { const an = '#' + c.id === h; c.hidden = !an; treffer = treffer || an; });
+      if (!treffer) {
+        const t = texte[h] || ['Bereich', 'Dieser Bereich ist derzeit leer.'];
+        document.getElementById('leerTitel').textContent = t[0];
+        document.getElementById('leerText').textContent = t[1];
+      }
+      leer.hidden = treffer;
+      window.scrollTo({top: 0});
+    }
+    window.addEventListener('hashchange', zeige); zeige();
+  })();
 </script>
 {% endblock %}

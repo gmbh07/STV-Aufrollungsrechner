@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+{% if meldung %}<div class="card" style="border-left:5px solid #2e7d32;padding:10px 16px">✔ {{ meldung }}</div>{% endif %}
+{% if fehler %}<div class="card" style="border-left:5px solid #c62828;padding:10px 16px;color:#c62828"><strong>{{ fehler }}</strong></div>{% endif %}
+<div class="card">
+  <h2>Benutzerverwaltung</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Jeder Benutzer sieht im Menü nur die Bereiche, für die er ein Recht hat. Ohne Recht „Frühere Abrechnungen“ gibt es keinen Zugriff auf archivierte Berechnungen.</p>
+  <table>
+    <tr><th>Benutzer</th>{% for r in rechte %}<th style="text-align:center;font-size:12px" title="{{ rechte[r] }}">{{ {'aufrollung':'Aufrollungs&shy;rechner','abschliessen':'Neue Abrechnung','archiv':'Frühere Abrechnungen','update':'Update','admin':'Admin'}.get(r, r)|safe }}</th>{% endfor %}<th>aktiv</th><th>neues Passwort</th><th></th></tr>
+    {% for b in liste %}
+    <tr>
+      {% if b.system %}
+      <td><strong>{{ b.name }}</strong><br><span class="muted" style="font-size:12px">{{ b.anzeige }} – Zugangsdaten in /etc/oegk/oegk.env</span></td>
+      {% for r in rechte %}<td style="text-align:center">✔</td>{% endfor %}<td style="text-align:center">✔</td><td class="muted" style="font-size:12px">in oegk.env</td><td></td>
+      {% else %}
+      {% set f = 'u_' ~ loop.index %}
+      <td><strong>{{ b.name }}</strong><br>
+        <input form="{{ f }}" name="anzeige" value="{{ b.anzeige }}" placeholder="Name" style="width:170px;font:inherit;font-size:12px;padding:2px 4px">
+        {% if b.zuletzt %}<br><span class="muted" style="font-size:11px">zuletzt angemeldet {{ b.zuletzt }}</span>{% endif %}</td>
+      {% for r in rechte %}<td style="text-align:center"><input form="{{ f }}" type="checkbox" name="rechte" value="{{ r }}" {% if r in b.rechte %}checked{% endif %} title="{{ rechte[r] }}" style="width:17px;height:17px"></td>{% endfor %}
+      <td style="text-align:center"><input form="{{ f }}" type="checkbox" name="aktiv" value="1" {% if b.aktiv %}checked{% endif %} style="width:17px;height:17px"></td>
+      <td><input form="{{ f }}" name="passwort" type="password" autocomplete="new-password" placeholder="unverändert" style="width:120px;font:inherit;padding:3px"></td>
+      <td style="white-space:nowrap"><form id="{{ f }}" method="post" action="/benutzer"><input type="hidden" name="name" value="{{ b.name }}">
+        <button type="submit" name="aktion" value="aendern">Speichern</button>
+        <button class="sec" type="submit" name="aktion" value="loeschen" onclick="return confirm('Benutzer {{ b.name }} löschen?')">Löschen</button></form></td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h2>Neuen Benutzer anlegen</h2>
+  <form method="post" action="/benutzer">
+    <div class="flex" style="gap:12px;flex-wrap:wrap">
+      <label>Benutzername<br><input name="name" required pattern="[a-z][a-z0-9._-]{1,30}" title="Kleinbuchstaben, Ziffern, . _ -" style="font:inherit;padding:5px"></label>
+      <label>Name<br><input name="anzeige" style="font:inherit;padding:5px"></label>
+      <label>Passwort (mind. 8 Zeichen)<br><input name="passwort" type="password" autocomplete="new-password" required minlength="8" style="font:inherit;padding:5px"></label>
+    </div>
+    <p style="margin:12px 0 4px"><strong>Rechte</strong></p>
+    {% for r, t in rechte.items() %}
+    <label style="display:block;margin:4px 0"><input type="checkbox" name="rechte" value="{{ r }}" {% if r == 'aufrollung' %}checked{% endif %}> {{ t }}</label>
+    {% endfor %}
+    <input type="hidden" name="aktiv" value="1">
+    <button type="submit" name="aktion" value="neu" style="margin-top:10px">Benutzer anlegen</button>
+  </form>
+</div>
+<div class="card">
+  <h3 style="margin-top:0">Was die Rechte bedeuten</h3>
+  <ul style="font-size:13px">{% for r, t in rechte.items() %}<li><strong>{{ {'aufrollung':'Aufrollungsrechner','abschliessen':'Neue Abrechnung','archiv':'Frühere Abrechnungen','update':'Update','admin':'Admin'}.get(r, r) }}:</strong> {{ t }}</li>{% endfor %}</ul>
+</div>
+{% endblock %}

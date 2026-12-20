@@ -78,8 +78,11 @@
 </head>
 <body>
 <header><button type="button" id="navToggle" title="Menü">☰</button><a href="/">STV-Aufrollungsrechner</a><span class="muted hsub" style="color:#b8c7d6">ÖGK-Differenzauswertung · Aufrollungen alt/neu</span><span style="margin-left:auto;display:flex;gap:14px;align-items:center">
-  <button type="button" id="btnNeu" style="background:#fff;color:#12324f;font-weight:bold">＋ Neue Abrechnung</button>
+  {% if user and darf('abschliessen') %}<button type="button" id="btnNeu" style="background:#fff;color:#12324f;font-weight:bold">＋ Neue Abrechnung</button>{% endif %}
+  {% if user %}<a href="/konto" style="font-weight:normal;font-size:13px" title="Mein Konto">👤 {{ user.anzeige or user.name }}</a>
+  <a href="/logout" style="font-weight:normal;font-size:13px">Abmelden</a>{% endif %}
 </span></header>
+{% if user and darf('abschliessen') %}
 <dialog id="dlgNeu" style="border:0;border-radius:10px;padding:22px 24px;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.3)">
   <form method="post" action="/neue-abrechnung">
     <h2 style="margin-top:0">Neue Abrechnung beginnen?</h2>
@@ -104,9 +107,10 @@
     {% endif %}
   </form>
 </dialog>
-<script>document.getElementById('btnNeu').addEventListener('click', () => document.getElementById('dlgNeu').showModal());</script>
+{% endif %}
+<script>document.getElementById('btnNeu')?.addEventListener('click', () => document.getElementById('dlgNeu').showModal());</script>
 <div class="layout">
-<aside class="nav" id="nav">
+{% if menue %}<aside class="nav" id="nav">
   {% for abschnitt in menue %}
   <h4>{{ abschnitt.titel }}</h4>
   {% for e in abschnitt.eintraege %}
@@ -114,12 +118,13 @@
     {% else %}<span class="dis"><span class="ic">{{ e.icon }}</span>{{ e.label }}</span>{% endif %}
   {% endfor %}
   {% endfor %}
-</aside>
+</aside>{% endif %}
 <main>{% block content %}{% endblock %}</main>
 </div>
 <script>
   (function () {
     const nav = document.getElementById('nav');
+    if (!nav) { document.getElementById('navToggle').style.display = 'none'; return; }
     document.getElementById('navToggle').addEventListener('click', () => nav.classList.toggle('offen'));
     function markieren() {
       const p = location.pathname, h = location.hash;

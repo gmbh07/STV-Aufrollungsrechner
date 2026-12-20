@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="max-width:640px">
+  <h2>Mein Konto</h2>
+  <p>Angemeldet als <strong>{{ user.name }}</strong>{% if user.anzeige and user.anzeige != user.name %} ({{ user.anzeige }}){% endif %}.</p>
+  <p style="margin-bottom:4px"><strong>Meine Rechte:</strong></p>
+  <ul style="margin-top:0">{% for r, t in rechte.items() if r in user.rechte %}<li>{{ t }}</li>{% else %}<li class="muted">keine</li>{% endfor %}</ul>
+</div>
+<div class="card" style="max-width:640px">
+  <h2>Passwort ändern</h2>
+  {% if fehler %}<p style="color:#c62828;font-weight:bold">{{ fehler }}</p>{% endif %}
+  {% if user.system %}
+  <p class="muted">Das ist der Systemzugang aus <code>/etc/oegk/oegk.env</code>. Sein Passwort wird dort geändert (gilt auch für die Netzwerkfreigabe).</p>
+  {% else %}
+  <form method="post" action="/konto">
+    <p><label>Bisheriges Passwort<br><input name="alt" type="password" autocomplete="current-password" required style="width:100%;font:inherit;padding:6px"></label></p>
+    <p><label>Neues Passwort (mind. 8 Zeichen)<br><input name="neu" type="password" autocomplete="new-password" required minlength="8" style="width:100%;font:inherit;padding:6px"></label></p>
+    <p><label>Neues Passwort wiederholen<br><input name="neu2" type="password" autocomplete="new-password" required minlength="8" style="width:100%;font:inherit;padding:6px"></label></p>
+    <button type="submit">Passwort ändern</button> <span class="muted" style="font-size:12px">Danach neu anmelden.</span>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

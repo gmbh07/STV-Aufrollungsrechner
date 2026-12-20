@@ -2,31 +2,43 @@
 das Menü erscheint automatisch auf allen Seiten."""
 from __future__ import annotations
 
-from . import store
+from . import auth, store
 from .parser import TYPES
 
 
-def menue() -> list[dict]:
+def menue(user: dict | None = None) -> list[dict]:
     listen = []
     for key in store.listen():
         typ, _, konto = key.partition("/")
         titel = TYPES[typ]["titel"] + (f" {konto}" if konto and konto != "-" else "")
         listen.append({"label": titel, "href": f"/#liste-{typ}-{konto}", "icon": "▤"})
-    return [
-        {"titel": "Aufrollungsrechner", "eintraege": [
+    abschnitte = [
+        {"titel": "Aufrollungsrechner", "recht": "aufrollung", "eintraege": [
             {"label": "Belege importieren", "href": "/#import", "icon": "⇪"},
             {"label": "Dienstnehmer auswählen", "href": "/auswahl", "icon": "☑"},
             {"label": "Leere Felder prüfen", "href": "/#felder", "icon": "⚠"},
             {"label": "Kontrollrechnung", "href": "/#kontrolle", "icon": "✔"},
+            {"label": "Übersicht (alle Bereiche)", "href": "/#uebersicht", "icon": "☰"},
             {"label": "Auswertungen & Export", "href": "/#auswertungen", "icon": "⬇"},
         ]},
-        {"titel": "Listen", "eintraege": listen or [{"label": "noch keine Listen", "href": None, "icon": "–"}]},
+        {"titel": "Listen", "recht": "aufrollung", "eintraege": listen or [{"label": "noch keine Listen", "href": None, "icon": "–"}]},
         {"titel": "Weitere Berechnungen", "eintraege": [
             {"label": "folgen …", "href": None, "icon": "＋"},
         ]},
         {"titel": "Verwaltung", "eintraege": [
-            {"label": "Neue Abrechnung", "href": "#neu", "icon": "＋", "id": "menuNeu"},
-            {"label": "Frühere Abrechnungen", "href": "/abrechnungen", "icon": "🗄"},
-            {"label": "Update", "href": "/update", "icon": "⟳"},
+            {"label": "Neue Abrechnung", "href": "#neu", "icon": "＋", "id": "menuNeu", "recht": "abschliessen"},
+            {"label": "Frühere Abrechnungen", "href": "/abrechnungen", "icon": "🗄", "recht": "archiv"},
+            {"label": "Benutzerverwaltung", "href": "/benutzer", "icon": "👥", "recht": "admin"},
+            {"label": "Update", "href": "/update", "icon": "⟳", "recht": "update"},
+            {"label": "Mein Konto", "href": "/konto", "icon": "👤"},
         ]},
     ]
+    # nur anzeigen, wofür der Benutzer Rechte hat
+    out = []
+    for a in abschnitte:
+        if a.get("recht") and not auth.darf(user, a["recht"]):
+            continue
+        ein = [e for e in a["eintraege"] if not e.get("recht") or auth.darf(user, e["recht"])]
+        if ein:
+            out.append(dict(a, eintraege=ein))
+    return out

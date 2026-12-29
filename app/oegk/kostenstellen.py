@@ -266,190 +266,7 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
             d.fr = round(d.fr + z["fr"], 2)
     wbm = e.zusatz is not None
     ncol = 8 if wbm else 5
-    # verbundene Zellen vorher lösen: openpyxl verschiebt sie bei insert_rows nicht mit
-    verbunden = []
-    for rng in list(ws.merged_cells.ranges):
-        verbunden.append([rng.min_row, rng.max_row, rng.min_col, rng.max_col])
-        ws.merged_cells.remove(rng)
-    # übrig gebliebene Platzhalterzellen (auch aus fehlerhaften Dateien) durch normale Zellen ersetzen
-    from openpyxl.cell.cell import MergedCell
-    for pos in [pos for pos, z in ws._cells.items() if isinstance(z, MergedCell)]:
-        del ws._cells[pos]
-    # ergänzte DN-Zeilen (nur Sachbezug) vor der Summenzeile einfügen – von unten nach oben
-    for k in sorted((k for k in e.kostenstellen if not k.neu), key=lambda k: -k.summen_zeile):
-        neue = [d for d in k.dn if d.ergaenzt]
-        if not neue:
-            continue
-        ws.insert_rows(k.summen_zeile, len(neue))
-        for v in verbunden:
-            if v[0] >= k.summen_zeile:
-                v[0] += len(neue); v[1] += len(neue)
-        for k2 in e.kostenstellen:
-            if k2.nr_zeile > k.summen_zeile:
-                k2.nr_zeile += len(neue); k2.kopf_zeile += len(neue); k2.summen_zeile += len(neue)
-                for d in k2.dn:
-                    if d.zeile:
-                        d.zeile += len(neue)
-        vorlage = k.summen_zeile - 1
-        for i, d in enumerate(neue):
-            d.zeile = k.summen_zeile + i
-            for c in (1, 2, 3):
-                ws.cell(d.zeile, c)._style = copy(ws.cell(vorlage, c)._style)
-            ws.cell(d.zeile, 1).value = int(d.dn) if d.dn.isdigit() else d.dn
-            ws.cell(d.zeile, 2).value = d.name
-            ws.cell(d.zeile, 3).value = 0.0
-        k.summen_zeile += len(neue)
-    # fehlende Kostenstellen (nur Sachbezug) als neue Blöcke am Ende anhängen, Formate vom ersten Block
-    alt = [k for k in e.kostenstellen if not k.neu]
-    if alt and any(k.neu for k in e.kostenstellen):
-        v = alt[0]
-        m_nr = v.nr_zeile; m_name = v.nr_zeile + 1; m_kopf = v.kopf_zeile
-        m_dn = v.kopf_zeile + 1 if v.summen_zeile > v.kopf_zeile + 1 else v.kopf_zeile
-        m_sum = v.summen_zeile
-        r = ws.max_row + 2
-
-        def zeile(ziel, muster, werte):
-            for c in (1, 2, 3):
-                ws.cell(ziel, c)._style = copy(ws.cell(muster, c)._style)
-                ws.cell(ziel, c).value = werte[c - 1] if c - 1 < len(werte) else None
-            ws.row_dimensions[ziel].height = ws.row_dimensions[muster].height
-
-        def mitverbinden(ziel, muster):
-            for r1, r2, c1, c2 in list(verbunden):
-                if r1 == r2 == muster:
-                    verbunden.append([ziel, ziel, c1, c2])
-
-        for k in [k for k in e.kostenstellen if k.neu]:
-            k.nr_zeile = r
-            zeile(r, m_nr, [int(k.nr) if k.nr.isdigit() else k.nr]); mitverbinden(r, m_nr)
-            zeile(r + 1, m_name, [f"Kostenstellen-Name: {k.name}"]); mitverbinden(r + 1, m_name)
-            k.kopf_zeile = r + 2
-            zeile(r + 2, m_kopf, [ws.cell(m_kopf, c).value for c in (1, 2, 3)])
-            r += 3
-            for d in k.dn:
-                d.zeile = r
-                zeile(r, m_dn, [int(d.dn) if d.dn.isdigit() else d.dn, d.name, 0.0])
-                r += 1
-            k.summen_zeile = r
-            zeile(r, m_sum, ["", "", 0.0])
-            r += 2
-    # verbundene Zellen der Blockköpfe auf die neuen Spalten erweitern
-    belegt = {(r, c) for k in e.kostenstellen
-              for r in [k.kopf_zeile, k.summen_zeile] + [d.zeile for d in k.dn] for c in range(1, ncol + 1)}
-    for r1, r2, c1, c2 in verbunden:
-        if c1 == 1 and c2 == 3:
-            c2 = ncol
-        zellen = {(r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)}
-        # nur Bereiche verbinden, die sich nicht überschneiden und außer der ersten Zelle leer sind
-        if zellen & belegt or any(ws.cell(r, c).value not in (None, "") for r, c in zellen if (r, c) != (r1, c1)):
-            continue
-        belegt |= zellen
-        ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
-    cache: dict = {}                              # Zelle -> berechneter Wert (wird in die Datei geschrieben)
-
-    def setze(zelle, formel, wert):
-        if formeln:
-            zelle.value = "=" + formel
-            cache[zelle.coordinate] = wert
-        else:
-            zelle.value = wert
-
-    sb = e.bezug.get("sach") or {}
-    q = "'" + sb.get("blatt", "").replace("'", "''") + "'!" if sb else ""
-    summen_zellen = []
-    for k in e.kostenstellen:
-        for c, titel in ((4, "Sachbezug"), (5, "Summe")) + (((6, "Bezugsumw."), (7, "Firmenradl"),
-                                                             (8, "Summe n. Abzug")) if wbm else ()):
-            z = ws.cell(k.kopf_zeile, c)
-            z._style = copy(ws.cell(k.kopf_zeile, 3)._style)
-            z.value = titel
-        for d in k.dn:
-            r = d.zeile
-            for c in range(4, ncol + 1):
-                ws.cell(r, c)._style = copy(ws.cell(r, 3)._style)
-            if sb:
-                # Sachbezug = Summe der Zeilen auf dem Sachbezug-Blatt mit gleicher DN-Nr und Kostenstellen-Nr
-                rng = lambda col: f"{q}${col}${sb['von']}:${col}${sb['bis']}"
-                setze(ws.cell(r, 4), f'SUMIFS({rng(sb["betrag"])},{rng(sb["dn"])},A{r},{rng(sb["kst"])},""&$A${k.nr_zeile})',
-                      d.sachbezug)
-            else:
-                ws.cell(r, 4).value = d.sachbezug
-            setze(ws.cell(r, 5), f"C{r}+D{r}", round(d.betrag + d.sachbezug, 2))
-            if d.sachbezug:
-                ws.cell(r, 4).font = Font(name=ws.cell(r, 3).font.name, sz=ws.cell(r, 3).font.sz, b=True)
-            if wbm:
-                ws.cell(r, 6).value = d.bu
-                ws.cell(r, 7).value = d.fr
-                setze(ws.cell(r, 8), f"E{r}-F{r}-G{r}", round(d.betrag + d.sachbezug - d.bu - d.fr, 2))
-                for c in (6, 7):
-                    if ws.cell(r, c).value:
-                        ws.cell(r, c).font = Font(name=ws.cell(r, 3).font.name, sz=ws.cell(r, 3).font.sz, b=True)
-        s_b = round(sum(d.betrag for d in k.dn), 2)
-        s_s = round(sum(d.sachbezug for d in k.dn), 2)
-        rs, r1, r2 = k.summen_zeile, k.kopf_zeile + 1, k.summen_zeile - 1
-        werte = [(3, s_b), (4, s_s), (5, round(s_b + s_s, 2))]
-        if wbm:
-            s_bu = round(sum(d.bu for d in k.dn), 2)
-            s_fr = round(sum(d.fr for d in k.dn), 2)
-            werte += [(6, s_bu), (7, s_fr), (8, round(s_b + s_s - s_bu - s_fr, 2))]
-        for c, v in werte:
-            z = ws.cell(rs, c)
-            z._style = copy(ws.cell(rs, 3)._style)
-            col = "CDEFGH"[c - 3]
-            setze(z, f"SUM({col}{r1}:{col}{r2})", v)
-        ws.cell(rs, ncol).font = Font(name=ws.cell(rs, 3).font.name, sz=ws.cell(rs, 3).font.sz, b=True)
-        summen_zellen.append(rs)
-    # Gesamtsumme und Kontrolle
-    r = ws.max_row + 2
-    vorlage = e.kostenstellen[-1].summen_zeile if e.kostenstellen else 1
-    ws.cell(r, 1).value = "Gesamt alle Kostenstellen"
-    ws.cell(r, 1).font = Font(b=True, sz=12)
-    r_gesamt = r
-    werte = [(3, e.betrag), (4, e.sachbezug), (5, round(e.betrag + e.sachbezug, 2))]
-    if wbm:
-        werte += [(6, e.bu), (7, e.fr), (8, e.gesamt_inkl)]
-    for c, v in werte:
-        z = ws.cell(r, c)
-        z._style = copy(ws.cell(vorlage, 3)._style)
-        col = "CDEFGH"[c - 3]
-        setze(z, "+".join(f"{col}{x}" for x in summen_zellen) or "0", v)
-        z.font = Font(b=True, sz=12)
-    r += 1
-    kontrollen = []
-    if e.gesamt_liste is not None:
-        gz = e.bezug.get("gesamt")
-        kontrollen.append(("Betrag lt. Blatt „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag, "C",
-                           ("'" + gz[0].replace("'", "''") + "'!" + gz[1]) if gz else None))
-    if e.sachbezug_liste is not None:
-        kontrollen.append(("Sachbezug lt. Blatt „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug, "D",
-                           (q + sb["summe"]) if sb.get("summe") else None))
-    for text, soll, ist, col, ref in kontrollen:
-        ok = abs(soll - ist) < 0.005
-        ws.cell(r, 1).value = f"Kontrolle: {text}"
-        if ref:
-            setze(ws.cell(r, 3), ref, soll)
-        else:
-            ws.cell(r, 3).value = soll
-        ws.cell(r, 3).number_format = "#,##0.00"
-        diff_txt = "OK" if ok else "Differenz"
-        setze(ws.cell(r, 4), f'IF(ROUND({col}{r_gesamt}-C{r},2)=0,"OK","Differenz")', diff_txt)
-        ws.cell(r, 4).font = Font(b=True, color="1E7B34" if ok else "B3261E")
-        r += 1
-    for p in e.nicht_zugeordnet:
-        ws.cell(r, 1).value = f"Nicht zugeordnet: DN {p['dn']} {p['name']}, Kostenstelle {p['kst']}"
-        ws.cell(r, 4).value = p["betrag"]
-        ws.cell(r, 4).number_format = "#,##0.00"
-        ws.cell(r, 1).font = Font(color="B3261E", b=True)
-        r += 1
-    if e.zusatz is not None:
-        r = _zusatz_schreiben(ws, e, r + 1, r_gesamt, setze)
-    ws.cell(1, 1).value = TITEL_WB if e.zusatz is not None else "Kostenstellenliste inkl. Sachbezug"
-    for col in "DEFGH"[:ncol - 3]:
-        ws.column_dimensions[col].width = 16 if wbm else 18
-    ws.page_setup.orientation = "portrait"
-    ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws, cache = _schreiben(wb, ws, e, formeln)
     wb.active = wb.worksheets.index(ws)
     if formeln:
         from openpyxl.workbook.properties import CalcProperties
@@ -464,60 +281,123 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
 TITEL_WB = "Kostenstellenliste WB inkl. Sachbezug, Bezugsumwandlung und Firmenradl"
 
 
-def _zusatz_schreiben(ws, e: Ergebnis, r: int, r_gesamt: int, setze) -> int:
-    """Übersicht Bezugsumwandlung/Firmenradl je ausgewähltem DN (mit Kostenstelle) und Gesamtsumme nach Abzug.
-    Die Beträge stehen außerdem in den Spalten F/G der gewählten Kostenstelle und werden dort abgezogen."""
-    k0 = next((k for k in e.kostenstellen if not k.neu and k.dn), e.kostenstellen[0] if e.kostenstellen else None)
-    m_kopf = k0.kopf_zeile if k0 else 1
-    m_dn = k0.dn[0].zeile if k0 and k0.dn else m_kopf
-    m_sum = k0.summen_zeile if k0 else m_kopf
-
-    def stil(ziel, muster):
-        for c in range(1, 7):
-            ws.cell(ziel, c)._style = copy(ws.cell(muster, min(c, 3))._style)
-
-    ws.cell(r, 1).value = "Bezugsumwandlung und Firmenradl (Übersicht)"
-    ws.cell(r, 1).font = Font(b=True, sz=12)
-    r += 1
-    stil(r, m_kopf)
-    for c, t in enumerate(("Dienstnehmer-Nr", "Name vollständig", "Kostenstelle", "Bezugsumw.", "Firmenradl",
-                           "Abzug gesamt"), 1):
-        ws.cell(r, c).value = t
-    r += 1
-    r1 = r
-    for z in e.zusatz:
-        stil(r, m_dn)
-        ws.cell(r, 1).value = int(z["dn"]) if z["dn"].isdigit() else z["dn"]
-        ws.cell(r, 2).value = z["name"]
-        ws.cell(r, 3).value = int(z["kst"]) if z["kst"].isdigit() else z["kst"]
-        ws.cell(r, 3).number_format = "General"
-        ws.cell(r, 4).value = z["bu"]
-        ws.cell(r, 5).value = z["fr"]
-        setze(ws.cell(r, 6), f"D{r}+E{r}", round(z["bu"] + z["fr"], 2))
-        r += 1
-    stil(r, m_sum)
-    ws.cell(r, 1).value = ws.cell(r, 2).value = ws.cell(r, 3).value = None
-    for c, v in ((4, e.bu), (5, e.fr), (6, round(e.bu + e.fr, 2))):
-        col = "DEF"[c - 4]
-        setze(ws.cell(r, c), f"SUM({col}{r1}:{col}{r - 1})" if e.zusatz else "0", v)
-    ws.cell(r, 6).font = Font(name=ws.cell(r, 3).font.name, sz=ws.cell(r, 3).font.sz, b=True)
-    r += 2
-    fmt = ws.cell(r_gesamt, 5).number_format
-    for text, formel, wert, fett in (
-            ("Gesamt alle Kostenstellen (Betrag + Sachbezug)", f"E{r_gesamt}", round(e.betrag + e.sachbezug, 2), False),
-            ("− Bezugsumwandlung", f"F{r_gesamt}", e.bu, False),
-            ("− Firmenradl", f"G{r_gesamt}", e.fr, False),
-            ("Gesamtsumme nach Abzug Bezugsumwandlung und Firmenradl", f"H{r_gesamt}", e.gesamt_inkl, True)):
-        ws.cell(r, 1).value = text
-        setze(ws.cell(r, 8), formel, wert)
-        ws.cell(r, 8).number_format = fmt or "#,##0.00"
-        if fett:
-            ws.cell(r, 1).font = Font(b=True, sz=12)
-            ws.cell(r, 8).font = Font(b=True, sz=12)
-            from openpyxl.styles import Border, Side
-            ws.cell(r, 8).border = Border(top=Side(style="thin"), bottom=Side(style="double"))
-        r += 1
-    return r
+def _schreiben(wb, ws_alt, e: Ergebnis, formeln: bool):
+    """Ergebnisblatt neu aufbauen – Layout wie das PDF (Blöcke je Kostenstelle, dunkler Tabellenkopf,
+    graue Summenzeile, Hervorhebungen), mit Formeln und gespeicherten Werten."""
+    from .xlstil import BLAU, GELB, GRAU_F, NUM, NUM0, ORANGE, ROT, XL, status_zeilen
+    from openpyxl.styles import Side
+    titel_blatt = ws_alt.title
+    idx = wb.worksheets.index(ws_alt)
+    wb.remove(ws_alt)
+    ws = wb.create_sheet(titel_blatt, idx)
+    wbm = e.zusatz is not None
+    x = XL(ws, formeln, (6, 25, 11.5, 11, 11.5, 10, 10, 12) if wbm else (8, 38, 14, 14, 14))
+    x.titel(TITEL_WB if wbm else "Kostenstellenliste inkl. Sachbezug",
+            "Betrag je Dienstnehmer und Kostenstelle, Sachbezug aus Blatt „Kostenstellen Sachbezug“ zugeordnet über "
+            "Kostenstellen-Nr und Dienstnehmer-Nr; Summe = Betrag + Sachbezug"
+            + ("; Summe n. Abzug = Summe − Bezugsumwandlung − Firmenradl." if wbm else "."))
+    sb = e.bezug.get("sach") or {}
+    q = "'" + sb.get("blatt", "").replace("'", "''") + "'!" if sb else ""
+    rng = lambda col: f"{q}${col}${sb['von']}:${col}${sb['bis']}"
+    kopf = ["DN", "Name", "Betrag", "Sachbezug", "Summe"] + (["Bez.umw.", "Firmenradl", "n. Abzug"] if wbm else [])
+    summen = []
+    for k in e.kostenstellen:
+        x.abschnitt(f"{k.nr} · {k.name}")
+        x.kopf(kopf)
+        r1 = x.r
+        for d in k.dn:
+            r = d.zeile = x.r
+            x.c(r, 1, int(d.dn) if d.dn.isdigit() else d.dn, h="left")
+            x.c(r, 2, d.name + (" (ergänzt)" if d.ergaenzt else ""))
+            x.c(r, 3, d.betrag, fmt=NUM)
+            f_sb = (f'SUMIFS({rng(sb["betrag"])},{rng(sb["dn"])},A{r},{rng(sb["kst"])},"{k.nr}")' if sb else None)
+            x.c(r, 4, d.sachbezug, f=f_sb, fmt=NUM0, b=bool(d.sachbezug), fill=GELB if d.sachbezug else None)
+            x.c(r, 5, round(d.betrag + d.sachbezug, 2), f=f"C{r}+D{r}", fmt=NUM)
+            if wbm:
+                x.c(r, 6, d.bu, fmt=NUM0, b=bool(d.bu), fill=BLAU if d.bu else None)
+                x.c(r, 7, d.fr, fmt=NUM0, b=bool(d.fr), fill=BLAU if d.fr else None)
+                x.c(r, 8, round(d.betrag + d.sachbezug - d.bu - d.fr, 2), f=f"E{r}-F{r}-G{r}", fmt=NUM)
+            x.unten(r)
+            x.r += 1
+        r = k.summen_zeile = x.r
+        r2 = r - 1
+        x.c(r, 2, f"Summe {'KST' if wbm else 'Kostenstelle'} {k.nr}", b=True)
+        b_, s_ = sum(d.betrag for d in k.dn), sum(d.sachbezug for d in k.dn)
+        vals = [b_, s_, b_ + s_]
+        if wbm:
+            u_, f_ = sum(d.bu for d in k.dn), sum(d.fr for d in k.dn)
+            vals += [u_, f_, b_ + s_ - u_ - f_]
+        for c, v in enumerate(vals, 3):
+            x.c(r, c, round(v, 2), f=f"SUM({'CDEFGH'[c - 3]}{r1}:{'CDEFGH'[c - 3]}{r2})" if r2 >= r1 else "0",
+                fmt=NUM, b=True)
+        x.fuellen(r, GRAU_F)
+        summen.append(r)
+        x.r += 2
+    # Gesamt
+    r = r_g = x.r
+    x.c(r, 1, "Gesamt alle Kostenstellen", b=True, sz=10)
+    x.verbinden(r, 1, 2)
+    vals = [e.betrag, e.sachbezug, round(e.betrag + e.sachbezug, 2)]
+    if wbm:
+        vals += [e.bu, e.fr, e.gesamt_inkl]
+    for c, v in enumerate(vals, 3):
+        col = "CDEFGH"[c - 3]
+        x.c(r, c, v, f="+".join(f"{col}{y}" for y in summen) or "0", fmt=NUM, b=True, sz=9.5 if wbm else 10)
+    x.oben(r, Side(style="medium", color="000000"))
+    ws.row_dimensions[r].height = 18
+    x.r += 2
+    zeilen = []
+    if e.gesamt_liste is not None:
+        gz = e.bezug.get("gesamt")
+        ref = ("'" + gz[0].replace("'", "''") + "'!" + gz[1]) if gz else None
+        zeilen.append(("Kontrolle Betrag lt. „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag, ref, "C", r_g))
+    if e.sachbezug_liste is not None:
+        ref = (q + sb["summe"]) if sb.get("summe") else None
+        zeilen.append(("Kontrolle Sachbezug lt. „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug, ref, "D", r_g))
+    status_zeilen(x, zeilen)
+    if wbm:
+        x.r += 1
+        x.abschnitt("Bezugsumwandlung und Firmenradl")
+        x.kopf(["DN", "Name", "Kostenstelle", "Bez.umw.", "Firmenradl", "Abzug"], rechts_ab=4)
+        r1 = x.r
+        for z in e.zusatz:
+            r = x.r
+            x.c(r, 1, int(z["dn"]) if z["dn"].isdigit() else z["dn"], h="left")
+            x.c(r, 2, z["name"])
+            x.c(r, 3, int(z["kst"]) if str(z.get("kst", "")).isdigit() else z.get("kst", ""), h="left")
+            x.c(r, 4, z["bu"], fmt=NUM)
+            x.c(r, 5, z["fr"], fmt=NUM)
+            x.c(r, 6, round(z["bu"] + z["fr"], 2), f=f"D{r}+E{r}", fmt=NUM)
+            x.unten(r, c2=6)
+            x.r += 1
+        r = x.r
+        x.c(r, 2, "Summe", b=True)
+        for c, v in ((4, e.bu), (5, e.fr), (6, round(e.bu + e.fr, 2))):
+            col = "DEF"[c - 4]
+            x.c(r, c, v, f=f"SUM({col}{r1}:{col}{r - 1})" if r > r1 else "0", fmt=NUM, b=True)
+        x.fuellen(r, GRAU_F, 1, 6)
+        x.r += 2
+        for text, f, v, fett in (("Gesamt alle Kostenstellen (Betrag + Sachbezug)", f"E{r_g}", round(e.betrag + e.sachbezug, 2), False),
+                                 ("− Bezugsumwandlung", f"F{r_g}", e.bu, False), ("− Firmenradl", f"G{r_g}", e.fr, False),
+                                 ("Gesamtsumme nach Abzug Bezugsumwandlung und Firmenradl", f"H{r_g}", e.gesamt_inkl, True)):
+            r = x.r
+            x.c(r, 1, text, b=fett, sz=10 if fett else 9)
+            x.verbinden(r, 1, 7)
+            x.c(r, 8, v, f=f, fmt=NUM, b=fett, sz=10 if fett else 9)
+            if fett:
+                x.oben(r, Side(style="medium", color="000000"))
+                ws.row_dimensions[r].height = 18
+            else:
+                x.unten(r)
+            x.r += 1
+    for p in e.nicht_zugeordnet:
+        x.text(f"Nicht zugeordnet: DN {p['dn']} {p['name']}, Kostenstelle {p['kst']}: {p['betrag']:.2f}", color=ROT, b=True)
+    if e.warnungen:
+        x.r += 1
+        for w in e.warnungen:
+            x.text("⚠ " + w, color=ORANGE, hoehe=24 if len(w) > 110 else None)
+    x.druck(titel_blatt)
+    return ws, x.cache
 
 
 def _werte_einsetzen(xlsx: Path, blatt_nr: int, cache: dict) -> None:

@@ -39,9 +39,9 @@ for i in range(150):
         assert abs(e.sachbezug_auto - sum(x["betrag"] for x in posten)) < 0.005
         v = openpyxl.load_workbook(p.with_name(p.stem + "_o.xlsx"), data_only=True).worksheets[0]
         for d in e.dienstnehmer:
-            s = sum(v.cell(q.zeile, 6).value or 0 for q in d.posten)
-            assert abs(s - (v.cell(d.summen_zeile, 6).value or 0)) < 0.005, ("dnsum", d.dn)
-            for q in d.posten: assert str(v.cell(q.zeile, 1).value) == d.dn and str(v.cell(q.zeile, 4).value) == q.kst, (d.dn, q.kst, v.cell(q.zeile,1).value, v.cell(q.zeile,4).value)
+            s = sum(v.cell(q.zeile, 3).value or 0 for q in d.posten)
+            assert abs(s - (v.cell(d.summen_zeile, 3).value or 0)) < 0.005, ("dnsum", d.dn)
+            for q in d.posten: assert str(v.cell(q.zeile, 1).value) == q.kst and abs((v.cell(q.zeile, 3).value or 0) + (v.cell(q.zeile, 4).value or 0) - v.cell(q.zeile, 5).value) < 0.005, (d.dn, q.kst)
     except Exception as ex:
         fails += 1; print("FAIL", i, ops, repr(ex)); traceback.print_exc(limit=3)
 print("fails", fails)

@@ -202,7 +202,11 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebn
     verbunden = []
     for rng in list(ws.merged_cells.ranges):
         verbunden.append([rng.min_row, rng.max_row, rng.min_col, rng.max_col])
-        ws.unmerge_cells(str(rng))
+        ws.merged_cells.remove(rng)
+    # übrig gebliebene Platzhalterzellen (auch aus fehlerhaften Dateien) durch normale Zellen ersetzen
+    from openpyxl.cell.cell import MergedCell
+    for pos in [pos for pos, z in ws._cells.items() if isinstance(z, MergedCell)]:
+        del ws._cells[pos]
     # ergänzte DN-Zeilen (nur Sachbezug) vor der Summenzeile einfügen – von unten nach oben
     for k in sorted((k for k in e.kostenstellen if not k.neu), key=lambda k: -k.summen_zeile):
         neue = [d for d in k.dn if d.ergaenzt]
@@ -262,9 +266,16 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebn
             zeile(r, m_sum, ["", "", 0.0])
             r += 2
     # verbundene Zellen der Blockköpfe auf die neuen Spalten erweitern
+    belegt = {(r, c) for k in e.kostenstellen
+              for r in [k.kopf_zeile, k.summen_zeile] + [d.zeile for d in k.dn] for c in range(1, 6)}
     for r1, r2, c1, c2 in verbunden:
         if c1 == 1 and c2 == 3:
             c2 = 5
+        zellen = {(r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)}
+        # nur Bereiche verbinden, die sich nicht überschneiden und außer der ersten Zelle leer sind
+        if zellen & belegt or any(ws.cell(r, c).value not in (None, "") for r, c in zellen if (r, c) != (r1, c1)):
+            continue
+        belegt |= zellen
         ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
     cache: dict = {}                              # Zelle -> berechneter Wert (wird in die Datei geschrieben)
 

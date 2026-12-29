@@ -40,6 +40,7 @@ class Kostenstelle:
     summen_zeile: int
     dn: list = field(default_factory=list)
     summe_liste: float = 0.0
+    neu: bool = False          # nicht in der Liste, nur wegen Sachbezug angelegt
 
 
 @dataclass
@@ -169,10 +170,12 @@ def auswerten(pfad: Path):
     for p in posten:
         k = by_nr.get(p["kst"])
         if k is None:
-            offen.append(p)
-            warn.append(f"Sachbezug DN {p['dn']} {p['name']} ({p['betrag']:.2f}): Kostenstelle {p['kst']} "
-                        f"kommt in der Kostenstellenliste nicht vor – nicht zugeordnet.")
-            continue
+            # Kostenstelle fehlt in der Liste -> eigener Block am Ende, damit der Sachbezug mitgezählt wird
+            k = Kostenstelle(p["kst"], "nicht in der Kostenstellenliste – nur Sachbezug", 0, 0, 0, neu=True)
+            kst.append(k)
+            by_nr[k.nr] = k
+            warn.append(f"Kostenstelle {k.nr} kommt in der Kostenstellenliste nicht vor – "
+                        f"am Ende als eigener Block mit dem Sachbezug angelegt.")
         z = next((d for d in k.dn if d.dn == p["dn"]), None)
         if z is None:
             z = DNZeile(0, p["dn"], p["name"], 0.0, ergaenzt=True)
@@ -195,12 +198,20 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebn
     die berechneten Werte werden mitgespeichert, damit Vorschauen und Programme ohne Neuberechnung
     sie anzeigen (Excel rechnet beim Öffnen zusätzlich neu)."""
     wb, ws, e = auswerten(pfad)
+    # verbundene Zellen vorher lösen: openpyxl verschiebt sie bei insert_rows nicht mit
+    verbunden = []
+    for rng in list(ws.merged_cells.ranges):
+        verbunden.append([rng.min_row, rng.max_row, rng.min_col, rng.max_col])
+        ws.unmerge_cells(str(rng))
     # ergänzte DN-Zeilen (nur Sachbezug) vor der Summenzeile einfügen – von unten nach oben
-    for k in sorted(e.kostenstellen, key=lambda k: -k.summen_zeile):
+    for k in sorted((k for k in e.kostenstellen if not k.neu), key=lambda k: -k.summen_zeile):
         neue = [d for d in k.dn if d.ergaenzt]
         if not neue:
             continue
         ws.insert_rows(k.summen_zeile, len(neue))
+        for v in verbunden:
+            if v[0] >= k.summen_zeile:
+                v[0] += len(neue); v[1] += len(neue)
         for k2 in e.kostenstellen:
             if k2.nr_zeile > k.summen_zeile:
                 k2.nr_zeile += len(neue); k2.kopf_zeile += len(neue); k2.summen_zeile += len(neue)
@@ -216,11 +227,45 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebn
             ws.cell(d.zeile, 2).value = d.name
             ws.cell(d.zeile, 3).value = 0.0
         k.summen_zeile += len(neue)
+    # fehlende Kostenstellen (nur Sachbezug) als neue Blöcke am Ende anhängen, Formate vom ersten Block
+    alt = [k for k in e.kostenstellen if not k.neu]
+    if alt and any(k.neu for k in e.kostenstellen):
+        v = alt[0]
+        m_nr = v.nr_zeile; m_name = v.nr_zeile + 1; m_kopf = v.kopf_zeile
+        m_dn = v.kopf_zeile + 1 if v.summen_zeile > v.kopf_zeile + 1 else v.kopf_zeile
+        m_sum = v.summen_zeile
+        r = ws.max_row + 2
+
+        def zeile(ziel, muster, werte):
+            for c in (1, 2, 3):
+                ws.cell(ziel, c)._style = copy(ws.cell(muster, c)._style)
+                ws.cell(ziel, c).value = werte[c - 1] if c - 1 < len(werte) else None
+            ws.row_dimensions[ziel].height = ws.row_dimensions[muster].height
+
+        def mitverbinden(ziel, muster):
+            for r1, r2, c1, c2 in list(verbunden):
+                if r1 == r2 == muster:
+                    verbunden.append([ziel, ziel, c1, c2])
+
+        for k in [k for k in e.kostenstellen if k.neu]:
+            k.nr_zeile = r
+            zeile(r, m_nr, [int(k.nr) if k.nr.isdigit() else k.nr]); mitverbinden(r, m_nr)
+            zeile(r + 1, m_name, [f"Kostenstellen-Name: {k.name}"]); mitverbinden(r + 1, m_name)
+            k.kopf_zeile = r + 2
+            zeile(r + 2, m_kopf, [ws.cell(m_kopf, c).value for c in (1, 2, 3)])
+            r += 3
+            for d in k.dn:
+                d.zeile = r
+                zeile(r, m_dn, [int(d.dn) if d.dn.isdigit() else d.dn, d.name, 0.0])
+                r += 1
+            k.summen_zeile = r
+            zeile(r, m_sum, ["", "", 0.0])
+            r += 2
     # verbundene Zellen der Blockköpfe auf die neuen Spalten erweitern
-    for rng in list(ws.merged_cells.ranges):
-        if rng.min_col == 1 and rng.max_col == 3:
-            ws.unmerge_cells(str(rng))
-            ws.merge_cells(start_row=rng.min_row, start_column=1, end_row=rng.max_row, end_column=5)
+    for r1, r2, c1, c2 in verbunden:
+        if c1 == 1 and c2 == 3:
+            c2 = 5
+        ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
     cache: dict = {}                              # Zelle -> berechneter Wert (wird in die Datei geschrieben)
 
     def setze(zelle, formel, wert):

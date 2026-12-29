@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+{% if fehler %}<div class="card" style="border-left:5px solid #c62828;padding:10px 16px;color:#c62828"><strong>{{ fehler }}</strong></div>{% endif %}
+<div class="card">
+  <h2>Kostenstellenliste – Sachbezug zuordnen</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Excel-Export „Kostenstellenliste“ hochladen. Die Sachbezüge vom Blatt „Kostenstellen Sachbezug“ werden über Kostenstellen-Nr und Dienstnehmer-Nr dem richtigen Dienstnehmer zugeordnet. Rechts kommen die Spalten <strong>Sachbezug</strong> und <strong>Summe</strong> (Betrag + Sachbezug) dazu, je Dienstnehmer und je Kostenstelle, mit Kontrolle gegen die Summen der Liste.</p>
+  <form id="ksForm" method="post" action="/kostenstellen" enctype="multipart/form-data">
+    <label class="dz" data-for="ksDatei" style="max-width:520px">
+      <input id="ksDatei" type="file" name="datei" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden required>
+      <span class="dzt">Excel-Datei (.xlsx) hierher ziehen oder klicken</span>
+      <ul class="dzl"></ul>
+    </label>
+    <button type="submit" id="ksStart" style="margin-top:10px" disabled>Sachbezug zuordnen</button>
+  </form>
+</div>
+
+{% for k in liste %}
+<div class="card" {% if k.id == neu %}style="border:2px solid #2e7d32"{% endif %}>
+  <div class="flex" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <div><h2 style="margin:0">{{ k.original }}</h2>
+      <span class="muted" style="font-size:12px">erstellt {{ k.erstellt|replace('T', ' ') }}{% if k.benutzer %} von {{ k.benutzer }}{% endif %} · {{ k.kostenstellen }} Kostenstellen</span></div>
+    <div style="white-space:nowrap">
+      <a class="btn vs" href="/kostenstellen/{{ k.id }}/{{ k.pdf }}" data-vorschau="/kostenstellen/{{ k.id }}/{{ k.pdf }}" data-titel="{{ k.original }} – inkl. Sachbezug">👁 Vorschau</a>
+      <a class="btn xl" href="/kostenstellen/{{ k.id }}/{{ k.xlsx }}">⬇ Excel</a>
+      <a class="btn pdf" href="/kostenstellen/{{ k.id }}/{{ k.pdf }}">⬇ PDF</a>
+    </div>
+  </div>
+  <table style="margin-top:10px;max-width:640px">
+    <tr><th>Betrag</th><th class="n">Sachbezug</th><th class="n">Summe</th></tr>
+    <tr><td class="n" style="text-align:left">{{ k.betrag|eur }}</td><td class="n">{{ k.sachbezug|eur }}</td><td class="n"><strong>{{ k.summe|eur }}</strong></td></tr>
+  </table>
+  {% for c in k.kontrollen %}
+  <div style="font-size:13px;margin-top:4px">Kontrolle {{ c.text }}: {{ c.soll|eur }}
+    {% if (c.soll - c.ist)|abs < 0.005 %}<strong style="color:#2e7d32">✔ OK</strong>{% else %}<strong style="color:#c62828">✘ Differenz {{ (c.ist - c.soll)|eur }}</strong>{% endif %}</div>
+  {% endfor %}
+  {% for w in k.warnungen %}<div style="font-size:13px;color:#a15c00">⚠ {{ w }}</div>{% endfor %}
+  <details style="margin-top:8px"{% if k.id == neu %} open{% endif %}>
+    <summary style="cursor:pointer;font-size:13px">Zugeordnete Sachbezüge ({{ k.zuordnung|length }})</summary>
+    <table style="margin-top:6px;max-width:760px">
+      <tr><th>Kostenstelle</th><th>DN</th><th>Name</th><th class="n">Sachbezug</th></tr>
+      {% for z in k.zuordnung %}<tr><td>{{ z.kst }} {{ z.name }}</td><td>{{ z.dn }}</td><td>{{ z.dn_name }}</td><td class="n">{{ z.betrag|eur }}</td></tr>{% endfor %}
+    </table>
+  </details>
+  <form method="post" action="/kostenstellen/{{ k.id }}/loeschen" style="margin-top:8px" onsubmit="return confirm('Diese Kostenstellenliste löschen?')">
+    <button class="sec" type="submit" style="font-size:12px;padding:3px 10px">Löschen</button></form>
+</div>
+{% else %}
+<div class="card"><p class="muted">Noch keine Kostenstellenliste verarbeitet.</p></div>
+{% endfor %}
+
+<script>
+  (function () {
+    const dz = document.querySelector('.dz'), inp = document.getElementById('ksDatei'), btn = document.getElementById('ksStart');
+    function zeigen() {
+      const ul = dz.querySelector('.dzl'); ul.innerHTML = '';
+      for (const f of inp.files) { const li = document.createElement('li'); li.textContent = f.name; ul.appendChild(li); }
+      dz.classList.toggle('filled', inp.files.length > 0); btn.disabled = !inp.files.length;
+    }
+    ['dragenter', 'dragover'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add('hover'); }));
+    ['dragleave', 'drop'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove('hover'); }));
+    dz.addEventListener('drop', ev => {
+      const f = Array.from(ev.dataTransfer.files).find(x => x.name.toLowerCase().endsWith('.xlsx'));
+      if (f) { const dt = new DataTransfer(); dt.items.add(f); inp.files = dt.files; zeigen(); }
+    });
+    inp.addEventListener('change', zeigen);
+    document.getElementById('ksForm').addEventListener('submit', () => { btn.disabled = true; btn.textContent = 'Wird verarbeitet …'; });
+  })();
+</script>
+{% endblock %}

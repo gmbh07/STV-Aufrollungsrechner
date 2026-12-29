@@ -26,6 +26,7 @@ RECHTE = {
                   "Kontrollrechnung, aktuelle Auswertungen herunterladen)",
     "abschliessen": "Neue Abrechnung beginnen (aktuelle Abrechnung archivieren bzw. in den Papierkorb legen)",
     "archiv": "Frühere (archivierte) Abrechnungen ansehen, herunterladen und wiederherstellen",
+    "kostenstellen": "Kostenstellenliste: Sachbezug den Dienstnehmern je Kostenstelle zuordnen (Weitere Berechnungen)",
     "update": "Programm-Updates einspielen",
     "admin": "Benutzerverwaltung (Benutzer anlegen, Rechte vergeben) – umfasst alle Rechte",
 }
@@ -38,6 +39,7 @@ PFADE = [
     ("/update", "update"),
     ("/abrechnungen", "archiv"),
     ("/neue-abrechnung", "abschliessen"),
+    ("/kostenstellen", "kostenstellen"),
     ("/", "aufrollung"),
 ]
 
@@ -150,7 +152,8 @@ def recht_fuer(pfad: str) -> Optional[str]:
 
 
 def startseite(user: dict) -> str:
-    for recht, ziel in (("aufrollung", "/"), ("archiv", "/abrechnungen"), ("update", "/update"),
+    for recht, ziel in (("aufrollung", "/"), ("kostenstellen", "/kostenstellen"), ("archiv", "/abrechnungen"),
+                        ("update", "/update"),
                         ("admin", "/benutzer")):
         if recht in user["rechte"]:
             return ziel

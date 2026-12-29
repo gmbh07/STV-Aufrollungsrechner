@@ -1,0 +1,357 @@
+"""Kostenstellenliste: Sachbezug je Dienstnehmer und Kostenstelle ergänzen.
+
+Eingabe: Excel-Export „Kostenstellenliste“ aus der Lohnverrechnung mit
+  Blatt 1  „Kostenstellenliste“      – je Kostenstelle ein Block (Nummer, „Kostenstellen-Name: …“,
+                                       Kopfzeile Dienstnehmer-Nr/Name/Betrag, DN-Zeilen, Summenzeile)
+  Blatt 2  „Kostenstellen Sachbezug“ – Zeilen DN-Nr, Name, Lohnart, Kostenstellen-Nr, Betrag
+  Blatt 3  „Kostenstellenliste Gesamt“ (optional, nur zur Kontrolle)
+Ausgabe: dieselbe Arbeitsmappe, auf Blatt 1 rechts die Spalten „Sachbezug“ und „Summe“
+(Betrag + Sachbezug) je DN und je Kostenstelle, darunter Gesamtsumme und Kontrolle. Feste Werte,
+keine Formeln. Zusätzlich ein PDF (A4 hoch).
+"""
+from __future__ import annotations
+
+import re
+from copy import copy
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import openpyxl
+from openpyxl.styles import Font
+
+
+@dataclass
+class DNZeile:
+    zeile: int
+    dn: str
+    name: str
+    betrag: float
+    sachbezug: float = 0.0
+    ergaenzt: bool = False       # nur durch Sachbezug entstanden (DN war in der KST nicht gelistet)
+
+
+@dataclass
+class Kostenstelle:
+    nr: str
+    name: str
+    nr_zeile: int
+    kopf_zeile: int
+    summen_zeile: int
+    dn: list = field(default_factory=list)
+    summe_liste: float = 0.0
+
+
+@dataclass
+class Ergebnis:
+    kostenstellen: list
+    sachbezug_summe: float
+    sachbezug_liste: Optional[float]
+    gesamt_liste: Optional[float]
+    warnungen: list
+    nicht_zugeordnet: list
+
+    @property
+    def betrag(self) -> float:
+        return round(sum(d.betrag for k in self.kostenstellen for d in k.dn), 2)
+
+    @property
+    def sachbezug(self) -> float:
+        return round(sum(d.sachbezug for k in self.kostenstellen for d in k.dn), 2)
+
+
+def _num(v) -> Optional[float]:
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace(".", "").replace(",", ".") if "," in str(v) else str(v).strip()
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _nr(v) -> str:
+    f = _num(v)
+    return str(int(f)) if f is not None and f == int(f) else (str(v).strip() if v is not None else "")
+
+
+def _finde_blaetter(wb):
+    liste = sach = gesamt = None
+    for ws in wb.worksheets:
+        texte = [str(c.value) for row in ws.iter_rows(max_row=12) for c in row if c.value is not None]
+        t = " ".join(texte)
+        if any(x.startswith("Kostenstellen-Nr") for x in texte):
+            sach = sach or ws
+        elif "Kostenstellen-Name:" in "".join(str(c.value) for row in ws.iter_rows() for c in row[:1] if c.value):
+            liste = liste or ws
+        elif "Gesamt" in t and any(x.startswith("Dienstnehmer-Nr") for x in texte):
+            gesamt = gesamt or ws
+    if liste is None:
+        raise ValueError("Blatt „Kostenstellenliste“ (Blöcke mit „Kostenstellen-Name:“) nicht gefunden.")
+    if sach is None:
+        raise ValueError("Blatt „Kostenstellen Sachbezug“ (Spalte „Kostenstellen-Nr“) nicht gefunden.")
+    return liste, sach, gesamt
+
+
+def _lies_liste(ws) -> list[Kostenstelle]:
+    kst, akt = [], None
+    r, maxr = 1, ws.max_row
+    while r <= maxr:
+        a = ws.cell(r, 1).value
+        if isinstance(a, str) and a.startswith("Kostenstellen-Name:"):
+            nr_zeile = r - 1
+            nr = _nr(ws.cell(nr_zeile, 1).value)
+            akt = Kostenstelle(nr=nr, name=a.split(":", 1)[1].strip(), nr_zeile=nr_zeile, kopf_zeile=r + 1,
+                               summen_zeile=0)
+            kst.append(akt)
+            r += 2
+            continue
+        if akt is not None and akt.summen_zeile == 0:
+            dn, name, betrag = ws.cell(r, 1).value, ws.cell(r, 2).value, _num(ws.cell(r, 3).value)
+            if (dn in (None, "") and name in (None, "")) and betrag is not None:
+                akt.summen_zeile, akt.summe_liste = r, betrag
+            elif dn not in (None, ""):
+                akt.dn.append(DNZeile(r, _nr(dn), str(name or "").strip(), betrag or 0.0))
+        r += 1
+    for k in kst:
+        if not k.summen_zeile:
+            raise ValueError(f"Kostenstelle {k.nr}: Summenzeile nicht gefunden.")
+    return kst
+
+
+def _lies_sachbezug(ws):
+    kopf = None
+    for row in ws.iter_rows(max_row=15):
+        texte = [str(c.value or "") for c in row]
+        if any(t.startswith("Kostenstellen-Nr") for t in texte):
+            kopf = (row[0].row, {t.split(" *")[0].strip(): i for i, t in enumerate(texte) if t})
+            break
+    r0, sp = kopf
+    i_dn, i_name = sp.get("Dienstnehmer-Nr", 0), sp.get("Name vollständig", 1)
+    i_la, i_kst, i_b = sp.get("Lohnart-Nr"), sp["Kostenstellen-Nr"], sp["Betrag"]
+    posten, summe = [], None
+    for row in ws.iter_rows(min_row=r0 + 1):
+        dn, b = row[i_dn].value, _num(row[i_b].value)
+        if dn in (None, ""):
+            if b is not None:
+                summe = b
+            continue
+        posten.append({"dn": _nr(dn), "name": str(row[i_name].value or "").strip(), "kst": _nr(row[i_kst].value),
+                       "lohnart": _nr(row[i_la].value) if i_la is not None else "", "betrag": b or 0.0})
+    return posten, summe
+
+
+def _lies_gesamt(ws) -> Optional[float]:
+    if ws is None:
+        return None
+    letzte = None
+    for row in ws.iter_rows():
+        if row[0].value in (None, "") and len(row) > 2 and _num(row[2].value) is not None:
+            letzte = _num(row[2].value)
+    return letzte
+
+
+def auswerten(pfad: Path):
+    wb = openpyxl.load_workbook(pfad)
+    ws_l, ws_s, ws_g = _finde_blaetter(wb)
+    kst = _lies_liste(ws_l)
+    posten, sach_summe = _lies_sachbezug(ws_s)
+    warn, offen = [], []
+    by_nr = {k.nr: k for k in kst}
+    for p in posten:
+        k = by_nr.get(p["kst"])
+        if k is None:
+            offen.append(p)
+            warn.append(f"Sachbezug DN {p['dn']} {p['name']} ({p['betrag']:.2f}): Kostenstelle {p['kst']} "
+                        f"kommt in der Kostenstellenliste nicht vor – nicht zugeordnet.")
+            continue
+        z = next((d for d in k.dn if d.dn == p["dn"]), None)
+        if z is None:
+            z = DNZeile(0, p["dn"], p["name"], 0.0, ergaenzt=True)
+            k.dn.append(z)
+            warn.append(f"Kostenstelle {k.nr}: DN {p['dn']} {p['name']} war nicht gelistet – Zeile mit Sachbezug ergänzt.")
+        z.sachbezug = round(z.sachbezug + p["betrag"], 2)
+    for k in kst:
+        if abs(round(sum(d.betrag for d in k.dn), 2) - k.summe_liste) >= 0.005:
+            warn.append(f"Kostenstelle {k.nr}: Summe der DN-Beträge weicht von der Summenzeile der Liste ab.")
+    e = Ergebnis(kst, round(sum(p["betrag"] for p in posten), 2), sach_summe, _lies_gesamt(ws_g), warn, offen)
+    if e.sachbezug_liste is not None and abs(e.sachbezug_summe - e.sachbezug_liste) >= 0.005:
+        warn.append("Summe der Sachbezüge weicht von der Summenzeile auf dem Sachbezug-Blatt ab.")
+    return wb, ws_l, e
+
+
+def ergaenzen(pfad: Path, xlsx: Path, pdf: Path) -> Ergebnis:
+    wb, ws, e = auswerten(pfad)
+    # ergänzte DN-Zeilen (nur Sachbezug) vor der Summenzeile einfügen – von unten nach oben
+    for k in sorted(e.kostenstellen, key=lambda k: -k.summen_zeile):
+        neue = [d for d in k.dn if d.ergaenzt]
+        if not neue:
+            continue
+        ws.insert_rows(k.summen_zeile, len(neue))
+        for k2 in e.kostenstellen:
+            if k2.nr_zeile > k.summen_zeile:
+                k2.nr_zeile += len(neue); k2.kopf_zeile += len(neue); k2.summen_zeile += len(neue)
+                for d in k2.dn:
+                    if d.zeile:
+                        d.zeile += len(neue)
+        vorlage = k.summen_zeile - 1
+        for i, d in enumerate(neue):
+            d.zeile = k.summen_zeile + i
+            for c in (1, 2, 3):
+                ws.cell(d.zeile, c)._style = copy(ws.cell(vorlage, c)._style)
+            ws.cell(d.zeile, 1).value = int(d.dn) if d.dn.isdigit() else d.dn
+            ws.cell(d.zeile, 2).value = d.name
+            ws.cell(d.zeile, 3).value = 0.0
+        k.summen_zeile += len(neue)
+    # verbundene Zellen der Blockköpfe auf die neuen Spalten erweitern
+    for rng in list(ws.merged_cells.ranges):
+        if rng.min_col == 1 and rng.max_col == 3:
+            ws.unmerge_cells(str(rng))
+            ws.merge_cells(start_row=rng.min_row, start_column=1, end_row=rng.max_row, end_column=5)
+    for k in e.kostenstellen:
+        for c, titel in ((4, "Sachbezug"), (5, "Summe")):
+            z = ws.cell(k.kopf_zeile, c)
+            z._style = copy(ws.cell(k.kopf_zeile, 3)._style)
+            z.value = titel
+        for d in k.dn:
+            for c, v in ((4, d.sachbezug), (5, round(d.betrag + d.sachbezug, 2))):
+                z = ws.cell(d.zeile, c)
+                z._style = copy(ws.cell(d.zeile, 3)._style)
+                z.value = v
+            if d.sachbezug:
+                ws.cell(d.zeile, 4).font = Font(name=ws.cell(d.zeile, 3).font.name, sz=ws.cell(d.zeile, 3).font.sz, b=True)
+        s_b = round(sum(d.betrag for d in k.dn), 2)
+        s_s = round(sum(d.sachbezug for d in k.dn), 2)
+        ws.cell(k.summen_zeile, 3).value = s_b
+        for c, v in ((4, s_s), (5, round(s_b + s_s, 2))):
+            z = ws.cell(k.summen_zeile, c)
+            z._style = copy(ws.cell(k.summen_zeile, 3)._style)
+            z.value = v
+        ws.cell(k.summen_zeile, 5).font = Font(name=ws.cell(k.summen_zeile, 3).font.name,
+                                               sz=ws.cell(k.summen_zeile, 3).font.sz, b=True)
+    # Gesamtsumme und Kontrolle
+    r = ws.max_row + 2
+    vorlage = e.kostenstellen[-1].summen_zeile if e.kostenstellen else 1
+    ws.cell(r, 1).value = "Gesamt alle Kostenstellen"
+    ws.cell(r, 1).font = Font(b=True, sz=12)
+    for c, v in ((3, e.betrag), (4, e.sachbezug), (5, round(e.betrag + e.sachbezug, 2))):
+        z = ws.cell(r, c)
+        z._style = copy(ws.cell(vorlage, 3)._style)
+        z.value = v
+        z.font = Font(b=True, sz=12)
+    r += 1
+    kontrollen = []
+    if e.gesamt_liste is not None:
+        kontrollen.append(("Betrag lt. Blatt „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag))
+    if e.sachbezug_liste is not None:
+        kontrollen.append(("Sachbezug lt. Blatt „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug))
+    for text, soll, ist in kontrollen:
+        ok = abs(soll - ist) < 0.005
+        ws.cell(r, 1).value = f"Kontrolle: {text}"
+        ws.cell(r, 3).value = soll
+        ws.cell(r, 3).number_format = "#,##0.00"
+        ws.cell(r, 4).value = "OK" if ok else f"Differenz {ist - soll:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        ws.cell(r, 4).font = Font(b=True, color="1E7B34" if ok else "B3261E")
+        r += 1
+    for p in e.nicht_zugeordnet:
+        ws.cell(r, 1).value = f"Nicht zugeordnet: DN {p['dn']} {p['name']}, Kostenstelle {p['kst']}"
+        ws.cell(r, 4).value = p["betrag"]
+        ws.cell(r, 4).number_format = "#,##0.00"
+        ws.cell(r, 1).font = Font(color="B3261E", b=True)
+        r += 1
+    ws.cell(1, 1).value = "Kostenstellenliste inkl. Sachbezug"
+    ws.column_dimensions["D"].width = 18
+    ws.column_dimensions["E"].width = 18
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    wb.active = wb.worksheets.index(ws)
+    wb.save(xlsx)
+    _pdf(e, pdf)
+    return e
+
+
+def _pdf(e: Ergebnis, pdf: Path) -> None:
+    from datetime import datetime
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    from . import report
+    from .compare import fmt
+    report._fonts()
+    F, FB = report._FONT, report._FONT_B
+    st_t = ParagraphStyle("t", fontName=FB, fontSize=14, leading=17)
+    st_s = ParagraphStyle("s", fontName=F, fontSize=8.5, leading=11, textColor=colors.HexColor("#555555"))
+    st_k = ParagraphStyle("k", fontName=FB, fontSize=10, leading=13)
+    avail = A4[0] - 24 * mm
+    w = [x * avail for x in (0.12, 0.40, 0.16, 0.16, 0.16)]
+    story = [Paragraph("Kostenstellenliste inkl. Sachbezug", st_t),
+             Paragraph("Betrag je Dienstnehmer und Kostenstelle, Sachbezug aus Blatt „Kostenstellen Sachbezug“ "
+                       "zugeordnet über Kostenstellen-Nr und Dienstnehmer-Nr; Summe = Betrag + Sachbezug.", st_s),
+             Spacer(1, 4 * mm)]
+    for k in e.kostenstellen:
+        data = [["DN", "Name", "Betrag", "Sachbezug", "Summe"]]
+        for d in k.dn:
+            data.append([d.dn, d.name + (" (ergänzt)" if d.ergaenzt else ""), fmt(d.betrag),
+                         fmt(d.sachbezug) if d.sachbezug else "", fmt(d.betrag + d.sachbezug)])
+        sb, ss = sum(d.betrag for d in k.dn), sum(d.sachbezug for d in k.dn)
+        data.append(["", f"Summe Kostenstelle {k.nr}", fmt(sb), fmt(ss), fmt(sb + ss)])
+        t = Table(data, colWidths=w, repeatRows=1)
+        stl = [("FONT", (0, 0), (-1, -1), F, 8.5), ("FONT", (0, 0), (-1, 0), FB, 8.5),
+               ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1C3550")),
+               ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+               ("LINEBELOW", (0, 1), (-1, -2), 0.3, colors.HexColor("#cccccc")),
+               ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F3F3F3")), ("FONT", (0, -1), (-1, -1), FB, 8.5),
+               ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+        for i, d in enumerate(k.dn, start=1):
+            if d.sachbezug:
+                stl.append(("FONT", (3, i), (3, i), FB, 8.5))
+                stl.append(("BACKGROUND", (3, i), (3, i), colors.HexColor("#FFF6D6")))
+        t.setStyle(TableStyle(stl))
+        story.append(KeepTogether([Paragraph(f"{k.nr} · {k.name}", st_k), Spacer(1, 1 * mm), t, Spacer(1, 4 * mm)]))
+    tot = Table([["", "Gesamt alle Kostenstellen", fmt(e.betrag), fmt(e.sachbezug), fmt(e.betrag + e.sachbezug)]],
+                colWidths=w)
+    tot.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), FB, 9.5), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                             ("LINEABOVE", (0, 0), (-1, 0), 1.2, colors.black)]))
+    story.append(tot)
+    zeilen = []
+    if e.gesamt_liste is not None:
+        zeilen.append(("Kontrolle Betrag lt. „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag))
+    if e.sachbezug_liste is not None:
+        zeilen.append(("Kontrolle Sachbezug lt. „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug))
+    if zeilen:
+        kt = Table([[t_, "", fmt(s), "OK" if abs(s - i) < 0.005 else f"Diff. {fmt(i - s)}", ""] for t_, s, i in zeilen],
+                   colWidths=w)
+        sty = [("FONT", (0, 0), (-1, -1), F, 8.5), ("ALIGN", (2, 0), (-1, -1), "RIGHT"), ("SPAN", (0, 0), (1, 0))]
+        for n, (_, s, i) in enumerate(zeilen):
+            sty += [("SPAN", (0, n), (1, n)),
+                    ("TEXTCOLOR", (3, n), (3, n), colors.HexColor("#1E7B34" if abs(s - i) < 0.005 else "#B3261E")),
+                    ("FONT", (3, n), (3, n), FB, 8.5)]
+        kt.setStyle(TableStyle(sty))
+        story += [Spacer(1, 2 * mm), kt]
+    for wtxt in e.warnungen:
+        story.append(Paragraph("⚠ " + wtxt, ParagraphStyle("w", parent=st_s, textColor=colors.HexColor("#A15C00"))))
+    erstellt = f"Erstellt {datetime.now():%d.%m.%Y %H:%M}"
+
+    def footer(canv, doc):
+        canv.saveState()
+        canv.setFont(F, 6.5)
+        canv.drawCentredString(A4[0] / 2, 8 * mm, f"{erstellt} · Seite {doc.page}")
+        canv.restoreState()
+
+    SimpleDocTemplate(str(pdf), pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm,
+                      bottomMargin=14 * mm, title="Kostenstellenliste inkl. Sachbezug").build(
+        story, onFirstPage=footer, onLaterPages=footer)
+
+
+def dateiname(original: str) -> str:
+    stem = Path(original).stem
+    stem = re.sub(r"[^\w\- .äöüÄÖÜß]", "_", stem).strip() or "Kostenstellenliste"
+    return f"{stem} - inkl Sachbezug"

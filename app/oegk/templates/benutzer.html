@@ -6,7 +6,7 @@
   <h2>Benutzerverwaltung</h2>
   <p class="muted" style="font-size:13px;margin-top:-6px">Jeder Benutzer sieht im Menü nur die Bereiche, für die er ein Recht hat. Ohne Recht „Frühere Abrechnungen“ gibt es keinen Zugriff auf archivierte Berechnungen.</p>
   <table>
-    <tr><th>Benutzer</th>{% for r in rechte %}<th style="text-align:center;font-size:12px" title="{{ rechte[r] }}">{{ {'aufrollung':'Aufrollungs&shy;rechner','abschliessen':'Neue Abrechnung','archiv':'Frühere Abrechnungen','update':'Update','admin':'Admin'}.get(r, r)|safe }}</th>{% endfor %}<th>aktiv</th><th>neues Passwort</th><th></th></tr>
+    <tr><th>Benutzer</th>{% for r in rechte %}<th style="text-align:center;font-size:12px" title="{{ rechte[r] }}">{{ {'aufrollung':'Aufrollungs&shy;rechner','abschliessen':'Neue Abrechnung','archiv':'Frühere Abrechnungen','kostenstellen':'Kostenstellen&shy;liste','update':'Update','admin':'Admin'}.get(r, r)|safe }}</th>{% endfor %}<th>aktiv</th><th>neues Passwort</th><th></th></tr>
     {% for b in liste %}
     <tr>
       {% if b.system %}
@@ -46,6 +46,6 @@
 </div>
 <div class="card">
   <h3 style="margin-top:0">Was die Rechte bedeuten</h3>
-  <ul style="font-size:13px">{% for r, t in rechte.items() %}<li><strong>{{ {'aufrollung':'Aufrollungsrechner','abschliessen':'Neue Abrechnung','archiv':'Frühere Abrechnungen','update':'Update','admin':'Admin'}.get(r, r) }}:</strong> {{ t }}</li>{% endfor %}</ul>
+  <ul style="font-size:13px">{% for r, t in rechte.items() %}<li><strong>{{ {'aufrollung':'Aufrollungsrechner','abschliessen':'Neue Abrechnung','archiv':'Frühere Abrechnungen','kostenstellen':'Kostenstellenliste','update':'Update','admin':'Admin'}.get(r, r) }}:</strong> {{ t }}</li>{% endfor %}</ul>
 </div>
 {% endblock %}

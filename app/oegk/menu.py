@@ -23,7 +23,7 @@ def menue(user: dict | None = None) -> list[dict]:
         ]},
         {"titel": "Listen", "recht": "aufrollung", "eintraege": listen or [{"label": "noch keine Listen", "href": None, "icon": "–"}]},
         {"titel": "Weitere Berechnungen", "eintraege": [
-            {"label": "folgen …", "href": None, "icon": "＋"},
+            {"label": "Kostenstellenliste", "href": "/kostenstellen", "icon": "▦", "recht": "kostenstellen"},
         ]},
         {"titel": "Verwaltung", "eintraege": [
             {"label": "Neue Abrechnung", "href": "#neu", "icon": "＋", "id": "menuNeu", "recht": "abschliessen"},

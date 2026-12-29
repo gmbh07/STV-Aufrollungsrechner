@@ -182,6 +182,20 @@ Passwort unter „Mein Konto“ ändern. Neue Berechnungen bekommen ein eigenes 
 
 Ein Klick im Menü zeigt nur diesen Bereich; **„Übersicht (alle Bereiche)“** zeigt alles auf einer Seite.
 
+## Weitere Berechnungen
+
+### Kostenstellenliste (Sachbezug zuordnen)
+
+Menü **Weitere Berechnungen → Kostenstellenliste** (Recht „Kostenstellenliste“): Excel-Export der
+Kostenstellenliste hochladen (Blatt 1 Kostenstellen mit Dienstnehmern und Beträgen, Blatt
+„Kostenstellen Sachbezug“ mit DN-Nr, Lohnart, Kostenstellen-Nr, Betrag; optional Blatt
+„Kostenstellenliste Gesamt“). Das Tool ordnet jeden Sachbezug über Kostenstellen-Nr + DN-Nr zu und
+gibt die Originalmappe mit zwei zusätzlichen Spalten **Sachbezug** und **Summe** (Betrag + Sachbezug)
+je Dienstnehmer und je Kostenstelle zurück, dazu Gesamtsumme und Kontrolle gegen die Blattsummen
+(Excel mit festen Werten + PDF A4 hoch, mit Vorschau). Ist ein DN in der Kostenstelle nicht gelistet,
+wird eine Zeile ergänzt; unbekannte Kostenstellen werden als „nicht zugeordnet“ gemeldet.
+Die Ergebnisse werden bei „Neue Abrechnung“ mit archiviert.
+
 ## Update (online und offline)
 
 In der Weboberfläche oben rechts **„Update“** öffnen:

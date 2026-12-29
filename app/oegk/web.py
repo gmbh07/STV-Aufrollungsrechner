@@ -6,8 +6,10 @@ import asyncio
 import contextlib
 import contextvars
 import binascii
+import json
 import logging
 import os
+import re
 import secrets
 import tempfile
 from datetime import datetime
@@ -22,7 +24,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import auth, menu, store, update
+from . import auth, kostenstellen, menu, store, update
 from .compare import fmt
 from .parser import TYPES
 
@@ -287,8 +289,13 @@ async def abrechnungen(request: Request):
 
 async def abrechnung_download(request: Request):
     base = store.ablage_pfad(request.path_params["art"], request.path_params["name"])
-    datei = Path(request.path_params["datei"]).name
-    p = base / "auswertungen" / datei if base else None
+    datei = request.path_params["datei"]
+    if re.fullmatch(r"kostenstellen/[\w-]+/[^/]+", datei):
+        p = base / datei if base else None
+    else:
+        p = base / "auswertungen" / Path(datei).name if base else None
+    if p and base and not p.resolve().is_relative_to(base.resolve()):
+        p = None
     if not p or not p.is_file() or p.suffix not in (".pdf", ".xlsx"):
         return Response("nicht gefunden", 404)
     mt = "application/pdf" if p.suffix == ".pdf" else \
@@ -339,6 +346,86 @@ async def update_offline(request: Request):
     if fehler:
         return _update_seite(meldung=fehler, fehler=True)
     return RedirectResponse("/update", 303)
+
+
+# ---------------------------------------------------------------- Weitere Berechnungen: Kostenstellenliste
+def _ks_dir() -> Path:
+    return store.d("kostenstellen")
+
+
+def _ks_liste() -> list[dict]:
+    out = []
+    for meta in sorted(_ks_dir().glob("*/meta.json"), reverse=True):
+        try:
+            m = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        m["id"] = meta.parent.name
+        out.append(m)
+    return out
+
+
+async def ks_seite(request: Request):
+    return render("kostenstellen.html", liste=_ks_liste(), fehler=request.query_params.get("f"),
+                  neu=request.query_params.get("neu"))
+
+
+async def ks_upload(request: Request):
+    form = await request.form(max_files=1)
+    f = form.get("datei")
+    if not getattr(f, "filename", None):
+        return RedirectResponse("/kostenstellen?f=" + quote("Bitte eine Excel-Datei auswählen."), 303)
+    data = await f.read()
+    if len(data) > MAX_UPLOAD or not data.startswith(b"PK"):
+        return RedirectResponse("/kostenstellen?f=" + quote("Das ist keine Excel-Datei (.xlsx)."), 303)
+    kid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+    ziel = _ks_dir() / kid
+    ziel.mkdir(parents=True)
+    original = Path(f.filename).name
+    (ziel / "eingabe.xlsx").write_bytes(data)
+    stem = kostenstellen.dateiname(original)
+    try:
+        e = kostenstellen.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf")
+    except Exception as ex:  # noqa: BLE001 – Datei passt nicht zum erwarteten Aufbau
+        log.warning("Kostenstellenliste %s: %s", original, ex)
+        for x in ziel.iterdir():
+            x.unlink()
+        ziel.rmdir()
+        msg = str(ex) if isinstance(ex, ValueError) else f"Datei konnte nicht gelesen werden ({ex.__class__.__name__})."
+        return RedirectResponse("/kostenstellen?f=" + quote(msg), 303)
+    kontrollen = []
+    if e.gesamt_liste is not None:
+        kontrollen.append({"text": "Betrag lt. „Kostenstellenliste Gesamt“", "soll": e.gesamt_liste, "ist": e.betrag})
+    if e.sachbezug_liste is not None:
+        kontrollen.append({"text": "Sachbezug lt. „Kostenstellen Sachbezug“", "soll": e.sachbezug_liste, "ist": e.sachbezug})
+    meta = {"original": original, "erstellt": datetime.now().isoformat(timespec="seconds"),
+            "benutzer": request.state.user["name"], "xlsx": f"{stem}.xlsx", "pdf": f"{stem}.pdf",
+            "kostenstellen": len(e.kostenstellen), "betrag": e.betrag, "sachbezug": e.sachbezug,
+            "summe": round(e.betrag + e.sachbezug, 2), "kontrollen": kontrollen, "warnungen": e.warnungen,
+            "zuordnung": [{"kst": k.nr, "name": k.name, "dn": d.dn, "dn_name": d.name, "betrag": d.sachbezug}
+                          for k in e.kostenstellen for d in k.dn if d.sachbezug]}
+    (ziel / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    return RedirectResponse(f"/kostenstellen?neu={kid}", 303)
+
+
+async def ks_datei(request: Request):
+    kid, datei = request.path_params["kid"], Path(request.path_params["datei"]).name
+    if not re.fullmatch(r"[\w-]+", kid):
+        return Response("nicht gefunden", 404)
+    p = _ks_dir() / kid / datei
+    if not p.is_file() or p.suffix not in (".pdf", ".xlsx") or p.name == "eingabe.xlsx":
+        return Response("nicht gefunden", 404)
+    mt = "application/pdf" if p.suffix == ".pdf" else \
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return FileResponse(p, media_type=mt, filename=p.name, content_disposition_type=_dispo(request, p))
+
+
+async def ks_loeschen(request: Request):
+    kid = request.path_params["kid"]
+    if re.fullmatch(r"[\w-]+", kid) and (_ks_dir() / kid).is_dir():
+        import shutil
+        shutil.rmtree(_ks_dir() / kid)
+    return RedirectResponse("/kostenstellen", 303)
 
 
 # ---------------------------------------------------------------- Anmeldung / Benutzer
@@ -437,7 +524,7 @@ app = Starlette(
         Route("/auswahl", auswahl),
         Route("/auswahl", auswahl_speichern, methods=["POST"]),
         Route("/abrechnungen", abrechnungen),
-        Route("/abrechnungen/{art}/{name}/download/{datei}", abrechnung_download),
+        Route("/abrechnungen/{art}/{name}/download/{datei:path}", abrechnung_download),
         Route("/abrechnungen/{art}/{name}/wiederherstellen", abrechnung_wiederherstellen, methods=["POST"]),
         Route("/download/{name}", download),
         Route("/neu-erzeugen", neu_erzeugen, methods=["POST"]),
@@ -445,6 +532,10 @@ app = Starlette(
         Route("/update/pruefen", update_pruefen, methods=["POST"]),
         Route("/update/online", update_online, methods=["POST"]),
         Route("/update/offline", update_offline, methods=["POST"]),
+        Route("/kostenstellen", ks_seite),
+        Route("/kostenstellen", ks_upload, methods=["POST"]),
+        Route("/kostenstellen/{kid}/loeschen", ks_loeschen, methods=["POST"]),
+        Route("/kostenstellen/{kid}/{datei}", ks_datei),
         Route("/health", health),
         Route("/login", login, methods=["GET", "POST"]),
         Route("/logout", logout),

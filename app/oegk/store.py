@@ -577,11 +577,12 @@ def _titel(stem: str) -> str:
 # ---------------------------------------------------------------- Neue Abrechnung / frühere Abrechnungen
 ABLAGE = {"archiv": "abgeschlossen", "papierkorb": "papierkorb"}
 PAPIERKORB_TAGE = int(os.environ.get("OEGK_PAPIERKORB_TAGE", "30"))
-_ARBEITSDATEN = ("archiv", "auswertungen", "bereits_verrechnet.json", "korrekturen.json")
+_ARBEITSDATEN = ("archiv", "auswertungen", "bereits_verrechnet.json", "korrekturen.json", "kostenstellen")
 
 
 def _hat_daten() -> bool:
-    return any(p.is_file() for p in d("archiv").rglob("*.pdf")) or bool(auswertungen())
+    return any(p.is_file() for p in d("archiv").rglob("*.pdf")) or bool(auswertungen()) \
+        or any((DATA_DIR / "kostenstellen").glob("*/meta.json"))
 
 
 def neue_abrechnung(archivieren: bool = True) -> Optional[str]:
@@ -626,6 +627,14 @@ def fruehere(art: str = "archiv") -> list[dict]:
         for n in dateien:
             stem, suf = n.rsplit(".", 1)
             berichte.setdefault(stem, {"titel": _titel(stem), "xlsx": None, "pdf": None})[suf] = n
+        for meta in sorted((p / "kostenstellen").glob("*/meta.json")) if (p / "kostenstellen").is_dir() else []:
+            try:
+                mk = json.loads(meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            rel = meta.parent.relative_to(p).as_posix()          # kostenstellen/<id>
+            berichte[rel] = {"titel": f"Kostenstellenliste: {mk.get('original', '')}",
+                             "xlsx": f"{rel}/{mk['xlsx']}", "pdf": f"{rel}/{mk['pdf']}"}
         out.append({"name": p.name, "erstellt": info.get("erstellt", ""), "monate": info.get("monate", []),
                     "berichte": list(berichte.values()),
                     "belege": sum(1 for _ in (p / "archiv").rglob("*.pdf")) if (p / "archiv").is_dir() else 0})

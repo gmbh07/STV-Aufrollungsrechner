@@ -79,7 +79,7 @@
 </style>
 </head>
 <body>
-<header><button type="button" id="navToggle" title="Menü">☰</button><a href="/">STV-Aufrollungsrechner</a><span class="muted hsub" style="color:#b8c7d6">ÖGK-Differenzauswertung · Aufrollungen alt/neu</span><span style="margin-left:auto;display:flex;gap:14px;align-items:center">
+<header><button type="button" id="navToggle" title="Menü">☰</button><a href="/">STV-Aufrollungsrechner</a><span class="muted hsub" style="color:#b8c7d6">Lohnverrechnung · Aufrollungen und weitere Berechnungen</span><span style="margin-left:auto;display:flex;gap:14px;align-items:center">
   {% if user and darf('abschliessen') %}<button type="button" id="btnNeu" style="background:#fff;color:#12324f;font-weight:bold">＋ Neue Abrechnung</button>{% endif %}
   {% if user %}<a href="/konto" style="font-weight:normal;font-size:13px" title="Mein Konto">👤 {{ user.anzeige or user.name }}</a>
   <a href="/logout" style="font-weight:normal;font-size:13px">Abmelden</a>{% endif %}

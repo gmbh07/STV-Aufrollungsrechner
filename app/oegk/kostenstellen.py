@@ -52,6 +52,19 @@ class Ergebnis:
     warnungen: list
     nicht_zugeordnet: list
     bezug: dict = field(default_factory=dict)   # Zellbezüge der Quellblätter für Formeln
+    zusatz: Optional[list] = None                # WB: [{"dn","name","bu","fr"}] Bezugsumwandlung/Firmenradl
+
+    @property
+    def bu(self) -> float:
+        return round(sum(z["bu"] for z in self.zusatz or []), 2)
+
+    @property
+    def fr(self) -> float:
+        return round(sum(z["fr"] for z in self.zusatz or []), 2)
+
+    @property
+    def gesamt_inkl(self) -> float:
+        return round(self.betrag + self.sachbezug - self.bu - self.fr, 2)
 
     @property
     def betrag(self) -> float:
@@ -193,11 +206,33 @@ def auswerten(pfad: Path):
     return wb, ws_l, e
 
 
-def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebnis:
+def dienstnehmer(pfad: Path) -> list[dict]:
+    """Alle Dienstnehmer der Datei (Liste, Sachbezug, Gesamt-Blatt) mit Betrag und Sachbezug – für die Auswahl."""
+    wb, ws, e = auswerten(pfad)
+    out: dict = {}
+    for k in e.kostenstellen:
+        for d in k.dn:
+            x = out.setdefault(d.dn, {"dn": d.dn, "name": d.name, "betrag": 0.0, "sachbezug": 0.0, "kst": []})
+            x["betrag"] = round(x["betrag"] + d.betrag, 2)
+            x["sachbezug"] = round(x["sachbezug"] + d.sachbezug, 2)
+            x["kst"].append(k.nr)
+    ws_g = _finde_blaetter(wb)[2]
+    if ws_g is not None:
+        for row in ws_g.iter_rows(values_only=True):
+            if row and _num(row[0]) is not None and len(row) > 1 and row[1]:
+                out.setdefault(_nr(row[0]), {"dn": _nr(row[0]), "name": str(row[1]).strip(), "betrag": 0.0,
+                                             "sachbezug": 0.0, "kst": []})
+    return sorted(out.values(), key=lambda x: (0, int(x["dn"])) if x["dn"].isdigit() else (1, x["dn"]))
+
+
+def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: Optional[list] = None) -> Ergebnis:
     """formeln=True: Sachbezug (SUMMEWENNS auf das Sachbezug-Blatt), Summen und Kontrollen als Excel-Formeln;
     die berechneten Werte werden mitgespeichert, damit Vorschauen und Programme ohne Neuberechnung
     sie anzeigen (Excel rechnet beim Öffnen zusätzlich neu)."""
     wb, ws, e = auswerten(pfad)
+    if zusatz is not None:
+        e.zusatz = [{"dn": str(z["dn"]), "name": str(z.get("name", "")), "bu": round(float(z.get("bu") or 0), 2),
+                     "fr": round(float(z.get("fr") or 0), 2)} for z in zusatz]
     # verbundene Zellen vorher lösen: openpyxl verschiebt sie bei insert_rows nicht mit
     verbunden = []
     for rng in list(ws.merged_cells.ranges):
@@ -357,7 +392,9 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebn
         ws.cell(r, 4).number_format = "#,##0.00"
         ws.cell(r, 1).font = Font(color="B3261E", b=True)
         r += 1
-    ws.cell(1, 1).value = "Kostenstellenliste inkl. Sachbezug"
+    if e.zusatz is not None:
+        r = _zusatz_schreiben(ws, e, r + 1, r_gesamt, setze)
+    ws.cell(1, 1).value = TITEL_WB if e.zusatz is not None else "Kostenstellenliste inkl. Sachbezug"
     ws.column_dimensions["D"].width = 18
     ws.column_dimensions["E"].width = 18
     ws.page_setup.orientation = "portrait"
@@ -373,6 +410,62 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebn
         _werte_einsetzen(xlsx, wb.worksheets.index(ws) + 1, cache)
     _pdf(e, pdf)
     return e
+
+
+TITEL_WB = "Kostenstellenliste WB inkl. Sachbezug, Bezugsumwandlung und Firmenradl"
+
+
+def _zusatz_schreiben(ws, e: Ergebnis, r: int, r_gesamt: int, setze) -> int:
+    """Tabelle Bezugsumwandlung/Firmenradl je ausgewähltem DN; beide Beträge werden von der Gesamtsumme abgezogen."""
+    k0 = next((k for k in e.kostenstellen if not k.neu and k.dn), e.kostenstellen[0] if e.kostenstellen else None)
+    m_kopf = k0.kopf_zeile if k0 else 1
+    m_dn = k0.dn[0].zeile if k0 and k0.dn else m_kopf
+    m_sum = k0.summen_zeile if k0 else m_kopf
+
+    def stil(ziel, muster):
+        for c in range(1, 6):
+            ws.cell(ziel, c)._style = copy(ws.cell(muster, min(c, 3))._style)
+
+    ws.cell(r, 1).value = "Bezugsumwandlung und Firmenradl"
+    ws.cell(r, 1).font = Font(b=True, sz=12)
+    r += 1
+    stil(r, m_kopf)
+    for c, t in enumerate(("Dienstnehmer-Nr", "Name vollständig", "Bezugsumwandlung", "Firmenradl", "Abzug gesamt"), 1):
+        ws.cell(r, c).value = t
+    r += 1
+    r1 = r
+    for z in e.zusatz:
+        stil(r, m_dn)
+        ws.cell(r, 1).value = int(z["dn"]) if z["dn"].isdigit() else z["dn"]
+        ws.cell(r, 2).value = z["name"]
+        ws.cell(r, 3).value = z["bu"]
+        ws.cell(r, 4).value = z["fr"]
+        setze(ws.cell(r, 5), f"C{r}+D{r}", round(z["bu"] + z["fr"], 2))
+        r += 1
+    stil(r, m_sum)
+    ws.cell(r, 1).value = ws.cell(r, 2).value = None
+    rs = r
+    for c, v in ((3, e.bu), (4, e.fr), (5, round(e.bu + e.fr, 2))):
+        col = "CDE"[c - 3]
+        setze(ws.cell(r, c), f"SUM({col}{r1}:{col}{r - 1})" if e.zusatz else "0", v)
+    ws.cell(r, 5).font = Font(name=ws.cell(r, 3).font.name, sz=ws.cell(r, 3).font.sz, b=True)
+    r += 2
+    fmt = ws.cell(r_gesamt, 5).number_format
+    for text, formel, wert, fett in (
+            ("Gesamt alle Kostenstellen (Betrag + Sachbezug)", f"E{r_gesamt}", round(e.betrag + e.sachbezug, 2), False),
+            ("− Bezugsumwandlung", f"C{rs}", e.bu, False),
+            ("− Firmenradl", f"D{rs}", e.fr, False),
+            ("Gesamtsumme nach Abzug Bezugsumwandlung und Firmenradl", f"E{r_gesamt}-C{rs}-D{rs}", e.gesamt_inkl, True)):
+        ws.cell(r, 1).value = text
+        setze(ws.cell(r, 5), formel, wert)
+        ws.cell(r, 5).number_format = fmt or "#,##0.00"
+        if fett:
+            ws.cell(r, 1).font = Font(b=True, sz=12)
+            ws.cell(r, 5).font = Font(b=True, sz=12)
+            from openpyxl.styles import Border, Side
+            ws.cell(r, 5).border = Border(top=Side(style="thin"), bottom=Side(style="double"))
+        r += 1
+    return r
 
 
 def _werte_einsetzen(xlsx: Path, blatt_nr: int, cache: dict) -> None:
@@ -422,7 +515,8 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
     st_k = ParagraphStyle("k", fontName=FB, fontSize=10, leading=13)
     avail = A4[0] - 24 * mm
     w = [x * avail for x in (0.12, 0.40, 0.16, 0.16, 0.16)]
-    story = [Paragraph("Kostenstellenliste inkl. Sachbezug", st_t),
+    titel = TITEL_WB if e.zusatz is not None else "Kostenstellenliste inkl. Sachbezug"
+    story = [Paragraph(titel, st_t),
              Paragraph("Betrag je Dienstnehmer und Kostenstelle, Sachbezug aus Blatt „Kostenstellen Sachbezug“ "
                        "zugeordnet über Kostenstellen-Nr und Dienstnehmer-Nr; Summe = Betrag + Sachbezug.", st_s),
              Spacer(1, 4 * mm)]
@@ -466,6 +560,29 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                     ("FONT", (3, n), (3, n), FB, 8.5)]
         kt.setStyle(TableStyle(sty))
         story += [Spacer(1, 2 * mm), kt]
+    if e.zusatz is not None:
+        data = [["DN", "Name", "Bezugsumw.", "Firmenradl", "Abzug"]]
+        for z in e.zusatz:
+            data.append([z["dn"], z["name"], fmt(z["bu"]), fmt(z["fr"]), fmt(z["bu"] + z["fr"])])
+        data.append(["", "Summe", fmt(e.bu), fmt(e.fr), fmt(e.bu + e.fr)])
+        t = Table(data, colWidths=w, repeatRows=1)
+        t.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), F, 8.5), ("FONT", (0, 0), (-1, 0), FB, 8.5),
+                               ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1C3550")),
+                               ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                               ("LINEBELOW", (0, 1), (-1, -2), 0.3, colors.HexColor("#cccccc")),
+                               ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F3F3F3")),
+                               ("FONT", (0, -1), (-1, -1), FB, 8.5),
+                               ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        g = Table([["", "Gesamt alle Kostenstellen (Betrag + Sachbezug)", "", "", fmt(e.betrag + e.sachbezug)],
+                   ["", "− Bezugsumwandlung", "", "", fmt(e.bu)],
+                   ["", "− Firmenradl", "", "", fmt(e.fr)],
+                   ["", "Gesamtsumme nach Abzug Bezugsumwandlung und Firmenradl", "", "", fmt(e.gesamt_inkl)]], colWidths=w)
+        g.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), F, 9), ("ALIGN", (4, 0), (4, -1), "RIGHT"),
+                               ("SPAN", (1, 0), (3, 0)), ("SPAN", (1, 1), (3, 1)), ("SPAN", (1, 2), (3, 2)),
+                               ("SPAN", (1, 3), (3, 3)), ("FONT", (0, 3), (-1, 3), FB, 10),
+                               ("LINEABOVE", (0, 3), (-1, 3), 1.2, colors.black)]))
+        story.append(KeepTogether([Spacer(1, 5 * mm), Paragraph("Bezugsumwandlung und Firmenradl", st_k),
+                                   Spacer(1, 1 * mm), t, Spacer(1, 3 * mm), g]))
     for wtxt in e.warnungen:
         story.append(Paragraph("⚠ " + wtxt, ParagraphStyle("w", parent=st_s, textColor=colors.HexColor("#A15C00"))))
     erstellt = f"Erstellt {datetime.now():%d.%m.%Y %H:%M}"
@@ -477,7 +594,7 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
         canv.restoreState()
 
     SimpleDocTemplate(str(pdf), pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm,
-                      bottomMargin=14 * mm, title="Kostenstellenliste inkl. Sachbezug").build(
+                      bottomMargin=14 * mm, title=titel).build(
         story, onFirstPage=footer, onLaterPages=footer)
 
 

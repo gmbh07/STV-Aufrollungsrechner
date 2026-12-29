@@ -14,6 +14,7 @@ import secrets
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -353,16 +354,28 @@ def _ks_dir() -> Path:
     return store.d("kostenstellen")
 
 
-def _ks_liste() -> list[dict]:
+def _ks_liste(art: str = "") -> list[dict]:
     out = []
     for meta in sorted(_ks_dir().glob("*/meta.json"), reverse=True):
         try:
             m = json.loads(meta.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if m.get("art", "") != art:
+            continue
         m["id"] = meta.parent.name
         out.append(m)
     return out
+
+
+def _ks_meta(kid: str, art: str) -> Optional[dict]:
+    if not re.fullmatch(r"[\w-]+", kid):
+        return None
+    try:
+        m = json.loads((_ks_dir() / kid / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return m if m.get("art", "") == art else None
 
 
 async def ks_seite(request: Request):
@@ -411,7 +424,8 @@ async def ks_upload(request: Request):
 
 async def ks_datei(request: Request):
     kid, datei = request.path_params["kid"], Path(request.path_params["datei"]).name
-    if not re.fullmatch(r"[\w-]+", kid):
+    art = "wb" if request.url.path.startswith("/kostenstellen-wb/") else ""
+    if _ks_meta(kid, art) is None:
         return Response("nicht gefunden", 404)
     p = _ks_dir() / kid / datei
     if not p.is_file() or p.suffix not in (".pdf", ".xlsx") or p.name == "eingabe.xlsx":
@@ -423,10 +437,118 @@ async def ks_datei(request: Request):
 
 async def ks_loeschen(request: Request):
     kid = request.path_params["kid"]
-    if re.fullmatch(r"[\w-]+", kid) and (_ks_dir() / kid).is_dir():
+    art = "wb" if request.url.path.startswith("/kostenstellen-wb/") else ""
+    if _ks_meta(kid, art) is not None:
         import shutil
         shutil.rmtree(_ks_dir() / kid)
-    return RedirectResponse("/kostenstellen", 303)
+    return RedirectResponse("/kostenstellen-wb" if art else "/kostenstellen", 303)
+
+
+# ---------------------------------------------------------------- Weitere Berechnungen: Kostenstellenliste WB
+def _betrag(v) -> Optional[float]:
+    """Eingabe „1.234,56“, „50,5“ oder „50.5“ -> float; leer -> None."""
+    t = str(v or "").strip().replace("€", "").replace(" ", "")
+    if not t:
+        return None
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return round(float(t), 2)
+    except ValueError:
+        raise ValueError(f"„{v}“ ist kein gültiger Betrag.")
+
+
+async def wb_seite(request: Request):
+    return render("kostenstellen_wb.html", liste=_ks_liste("wb"), fehler=request.query_params.get("f"),
+                  neu=request.query_params.get("neu"))
+
+
+async def wb_upload(request: Request):
+    form = await request.form(max_files=1)
+    f = form.get("datei")
+    zurueck = "/kostenstellen-wb?f="
+    if not getattr(f, "filename", None):
+        return RedirectResponse(zurueck + quote("Bitte eine Excel-Datei auswählen."), 303)
+    data = await f.read()
+    if len(data) > MAX_UPLOAD or not data.startswith(b"PK"):
+        return RedirectResponse(zurueck + quote("Das ist keine Excel-Datei (.xlsx)."), 303)
+    kid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+    ziel = _ks_dir() / kid
+    ziel.mkdir(parents=True)
+    original = Path(f.filename).name
+    (ziel / "eingabe.xlsx").write_bytes(data)
+    try:
+        dn = kostenstellen.dienstnehmer(ziel / "eingabe.xlsx")
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Kostenstellenliste WB %s: %s", original, ex)
+        import shutil
+        shutil.rmtree(ziel)
+        msg = str(ex) if isinstance(ex, ValueError) else f"Datei konnte nicht gelesen werden ({ex.__class__.__name__})."
+        return RedirectResponse(zurueck + quote(msg), 303)
+    meta = {"art": "wb", "status": "auswahl", "original": original,
+            "erstellt": datetime.now().isoformat(timespec="seconds"), "benutzer": request.state.user["name"],
+            "formeln": form.get("formeln") == "1", "dienstnehmer": dn, "bu_alle": None, "zusatz": []}
+    (ziel / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    return RedirectResponse(f"/kostenstellen-wb/{kid}", 303)
+
+
+async def wb_auswahl(request: Request):
+    kid = request.path_params["kid"]
+    m = _ks_meta(kid, "wb")
+    if m is None:
+        return Response("nicht gefunden", 404)
+    m["id"] = kid
+    gewaehlt = {z["dn"]: z for z in m.get("zusatz") or []}
+    return render("kostenstellen_wb_auswahl.html", k=m, gewaehlt=gewaehlt, fehler=request.query_params.get("f"))
+
+
+async def wb_berechnen(request: Request):
+    kid = request.path_params["kid"]
+    m = _ks_meta(kid, "wb")
+    if m is None:
+        return Response("nicht gefunden", 404)
+    form = await request.form()
+    ziel = _ks_dir() / kid
+    try:
+        bu_alle = _betrag(form.get("bu_alle"))
+        zusatz = []
+        for d in m["dienstnehmer"]:
+            if form.get(f"sel_{d['dn']}") != "1":
+                continue
+            bu_hand = _betrag(form.get(f"bu_{d['dn']}"))
+            fr = _betrag(form.get(f"fr_{d['dn']}"))
+            zusatz.append({"dn": d["dn"], "name": d["name"],
+                           "bu": bu_hand if bu_hand is not None else (bu_alle or 0.0),
+                           "bu_hand": bu_hand is not None, "fr": fr or 0.0})
+    except ValueError as ex:
+        return RedirectResponse(f"/kostenstellen-wb/{kid}?f=" + quote(str(ex)), 303)
+    formeln = form.get("formeln") == "1"
+    stem = kostenstellen.dateiname(m["original"]).replace(" - inkl Sachbezug", " - inkl Sachbezug BU FR")
+    for alt in (m.get("xlsx"), m.get("pdf")):
+        if alt and (ziel / alt).is_file():
+            (ziel / alt).unlink()
+    try:
+        e = kostenstellen.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf",
+                                    formeln=formeln, zusatz=zusatz)
+    except Exception as ex:  # noqa: BLE001
+        log.warning("Kostenstellenliste WB %s: %s", m["original"], ex)
+        msg = str(ex) if isinstance(ex, ValueError) else f"Berechnung fehlgeschlagen ({ex.__class__.__name__})."
+        return RedirectResponse(f"/kostenstellen-wb/{kid}?f=" + quote(msg), 303)
+    kontrollen = []
+    if e.gesamt_liste is not None:
+        kontrollen.append({"text": "Betrag lt. „Kostenstellenliste Gesamt“", "soll": e.gesamt_liste, "ist": e.betrag})
+    if e.sachbezug_liste is not None:
+        kontrollen.append({"text": "Sachbezug lt. „Kostenstellen Sachbezug“", "soll": e.sachbezug_liste, "ist": e.sachbezug})
+    m.update({"status": "fertig", "xlsx": f"{stem}.xlsx", "pdf": f"{stem}.pdf", "formeln": formeln,
+              "berechnet": datetime.now().isoformat(timespec="seconds"), "benutzer": request.state.user["name"],
+              "bu_alle": bu_alle, "zusatz": zusatz, "kostenstellen": len(e.kostenstellen),
+              "betrag": e.betrag, "sachbezug": e.sachbezug, "summe": round(e.betrag + e.sachbezug, 2),
+              "bu": e.bu, "fr": e.fr, "gesamt_inkl": e.gesamt_inkl, "kontrollen": kontrollen,
+              "warnungen": e.warnungen,
+              "zuordnung": [{"kst": k.nr, "name": k.name, "dn": d.dn, "dn_name": d.name, "betrag": d.sachbezug}
+                            for k in e.kostenstellen for d in k.dn if d.sachbezug]})
+    (ziel / "meta.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    return RedirectResponse(f"/kostenstellen-wb?neu={kid}", 303)
 
 
 # ---------------------------------------------------------------- Anmeldung / Benutzer
@@ -533,6 +655,12 @@ app = Starlette(
         Route("/update/pruefen", update_pruefen, methods=["POST"]),
         Route("/update/online", update_online, methods=["POST"]),
         Route("/update/offline", update_offline, methods=["POST"]),
+        Route("/kostenstellen-wb", wb_seite),
+        Route("/kostenstellen-wb", wb_upload, methods=["POST"]),
+        Route("/kostenstellen-wb/{kid}", wb_auswahl),
+        Route("/kostenstellen-wb/{kid}", wb_berechnen, methods=["POST"]),
+        Route("/kostenstellen-wb/{kid}/loeschen", ks_loeschen, methods=["POST"]),
+        Route("/kostenstellen-wb/{kid}/{datei}", ks_datei),
         Route("/kostenstellen", ks_seite),
         Route("/kostenstellen", ks_upload, methods=["POST"]),
         Route("/kostenstellen/{kid}/loeschen", ks_loeschen, methods=["POST"]),

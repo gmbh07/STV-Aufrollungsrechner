@@ -633,7 +633,9 @@ def fruehere(art: str = "archiv") -> list[dict]:
             except (OSError, ValueError):
                 continue
             rel = meta.parent.relative_to(p).as_posix()          # kostenstellen/<id>
-            berichte[rel] = {"titel": f"Kostenstellenliste: {mk.get('original', '')}",
+            if not mk.get("xlsx"):
+                continue
+            berichte[rel] = {"titel": f"Kostenstellenliste{' WB' if mk.get('art') == 'wb' else ''}: {mk.get('original', '')}",
                              "xlsx": f"{rel}/{mk['xlsx']}", "pdf": f"{rel}/{mk['pdf']}"}
         out.append({"name": p.name, "erstellt": info.get("erstellt", ""), "monate": info.get("monate", []),
                     "berichte": list(berichte.values()),

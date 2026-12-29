@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block content %}
+{% if fehler %}<div class="card" style="border-left:5px solid #c62828;padding:10px 16px;color:#c62828"><strong>{{ fehler }}</strong></div>{% endif %}
+<form class="card" method="post" action="/kostenstellen-wb/{{ k.id }}" id="wbForm">
+  <h2>Kostenstellenliste WB – Dienstnehmer auswählen</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">{{ k.original }} · {{ k.dienstnehmer|length }} Dienstnehmer. Häkchen setzen schaltet für diesen Dienstnehmer die Felder <strong>Bezugsumwandlung</strong> und <strong>Firmenradl</strong> frei. Beide Beträge werden von der Gesamtsumme abgezogen.</p>
+  <div class="flex" style="gap:14px;flex-wrap:wrap;align-items:flex-end;margin:6px 0 12px">
+    <label style="font-size:13px">Bezugsumwandlung für alle ausgewählten Dienstnehmer (€)<br>
+      <input type="text" inputmode="decimal" name="bu_alle" id="buAlle" value="{{ k.bu_alle|eur if k.bu_alle is not none else '' }}" placeholder="z. B. 50,00" style="width:140px"></label>
+    <span class="muted" style="font-size:12px;max-width:420px">Ein Wert, den du beim Dienstnehmer selbst einträgst, hat Vorrang. Leeres Feld beim Dienstnehmer = Wert von oben.</span>
+  </div>
+  <div class="flex" style="gap:10px;margin-bottom:6px;font-size:13px">
+    <input type="search" id="wbFilter" placeholder="Filter DN / Name …" style="width:220px">
+    <button type="button" class="sec" id="wbAlle" style="font-size:12px;padding:3px 10px">alle auswählen</button>
+    <button type="button" class="sec" id="wbKeine" style="font-size:12px;padding:3px 10px">keine</button>
+    <span id="wbZahl" class="muted"></span>
+  </div>
+  <table id="wbTab" style="max-width:900px">
+    <tr><th style="width:30px"></th><th>DN</th><th>Name</th><th class="n">Betrag</th><th class="n">Sachbezug</th><th class="n">Bezugsumwandlung</th><th class="n">Firmenradl</th></tr>
+    {% for d in k.dienstnehmer %}{% set g = gewaehlt.get(d.dn) %}
+    <tr data-such="{{ d.dn }} {{ d.name|lower }}">
+      <td><input type="checkbox" class="sel" name="sel_{{ d.dn }}" value="1" {% if g %}checked{% endif %}></td>
+      <td>{{ d.dn }}</td><td>{{ d.name }}{% if not d.kst %} <span class="muted" style="font-size:11px">(keine Kostenstelle)</span>{% endif %}</td>
+      <td class="n">{{ d.betrag|eur }}</td><td class="n">{{ d.sachbezug|eur if d.sachbezug else '' }}</td>
+      <td class="n"><input type="text" inputmode="decimal" class="bu" name="bu_{{ d.dn }}" style="width:110px;text-align:right"
+             value="{{ g.bu|eur if g and g.bu_hand else '' }}" {% if not g %}disabled{% endif %}></td>
+      <td class="n"><input type="text" inputmode="decimal" class="fr" name="fr_{{ d.dn }}" style="width:110px;text-align:right"
+             value="{{ g.fr|eur if g and g.fr else '' }}" {% if not g %}disabled{% endif %}></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" name="formeln" value="1" {% if k.formeln %}checked{% endif %}>
+    Excel mit Formeln ausgeben (Werte sind zusätzlich gespeichert)</label>
+  <div class="flex" style="gap:10px;margin-top:10px">
+    <a class="btn sec" href="/kostenstellen-wb">Zurück</a>
+    <button type="submit" id="wbStart">Berechnen</button>
+  </div>
+</form>
+<script>
+  (function () {
+    const tab = document.getElementById('wbTab'), alle = document.getElementById('buAlle');
+    function zeile(tr) {
+      const an = tr.querySelector('.sel').checked;
+      tr.querySelectorAll('.bu,.fr').forEach(i => { i.disabled = !an; });
+      tr.style.background = an ? '#f3f8ee' : '';
+      const bu = tr.querySelector('.bu'); bu.placeholder = an ? (alle.value || '0,00') : '';
+    }
+    function zaehlen() {
+      document.getElementById('wbZahl').textContent = tab.querySelectorAll('.sel:checked').length + ' ausgewählt';
+    }
+    const rows = Array.from(tab.querySelectorAll('tr[data-such]'));
+    rows.forEach(tr => { zeile(tr); tr.querySelector('.sel').addEventListener('change', () => { zeile(tr); zaehlen(); }); });
+    alle.addEventListener('input', () => rows.forEach(zeile));
+    document.getElementById('wbFilter').addEventListener('input', ev => {
+      const q = ev.target.value.toLowerCase().trim();
+      rows.forEach(tr => { tr.style.display = !q || tr.dataset.such.includes(q) ? '' : 'none'; });
+    });
+    function setzen(v) { rows.forEach(tr => { if (tr.style.display !== 'none') { tr.querySelector('.sel').checked = v; zeile(tr); } }); zaehlen(); }
+    document.getElementById('wbAlle').addEventListener('click', () => setzen(true));
+    document.getElementById('wbKeine').addEventListener('click', () => setzen(false));
+    zaehlen();
+    document.getElementById('wbForm').addEventListener('submit', () => { const b = document.getElementById('wbStart'); b.disabled = true; b.textContent = 'Wird berechnet …'; });
+  })();
+</script>
+{% endblock %}

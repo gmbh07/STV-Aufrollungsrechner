@@ -24,6 +24,7 @@ def menue(user: dict | None = None) -> list[dict]:
         {"titel": "Listen", "recht": "aufrollung", "eintraege": listen or [{"label": "noch keine Listen", "href": None, "icon": "–"}]},
         {"titel": "Weitere Berechnungen", "eintraege": [
             {"label": "Kostenstellenliste", "href": "/kostenstellen", "icon": "▦", "recht": "kostenstellen"},
+            {"label": "Kostenstellenliste WB", "href": "/kostenstellen-wb", "icon": "▦", "recht": "kostenstellen_wb"},
         ]},
         {"titel": "Verwaltung", "eintraege": [
             {"label": "Neue Abrechnung", "href": "#neu", "icon": "＋", "id": "menuNeu", "recht": "abschliessen"},

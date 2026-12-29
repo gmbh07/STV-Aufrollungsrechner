@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block content %}
+{% if fehler %}<div class="card" style="border-left:5px solid #c62828;padding:10px 16px;color:#c62828"><strong>{{ fehler }}</strong></div>{% endif %}
+<div class="card">
+  <h2>Kostenstellenliste WB – Sachbezug, Bezugsumwandlung und Firmenradl</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">Excel-Export „Kostenstellenliste Wirtschaftsbereich“ hochladen. Der Sachbezug wird wie bei der Kostenstellenliste über Kostenstellen-Nr und Dienstnehmer-Nr zugeordnet. Danach wählst du die Dienstnehmer aus, bei denen <strong>Bezugsumwandlung</strong> und <strong>Firmenradl</strong> abgezogen werden.</p>
+  <form id="ksForm" method="post" action="/kostenstellen-wb" enctype="multipart/form-data">
+    <label class="dz" data-for="ksDatei" style="max-width:520px">
+      <input id="ksDatei" type="file" name="datei" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden required>
+      <span class="dzt">Excel-Datei (.xlsx) hierher ziehen oder klicken</span>
+      <ul class="dzl"></ul>
+    </label>
+    <label style="display:block;margin-top:8px;font-size:13px"><input type="checkbox" name="formeln" value="1" checked>
+      Excel mit Formeln ausgeben (Werte sind zusätzlich gespeichert)</label>
+    <button type="submit" id="ksStart" style="margin-top:10px" disabled>Weiter zur Dienstnehmer-Auswahl</button>
+  </form>
+</div>
+
+{% for k in liste %}
+<div class="card" {% if k.id == neu %}style="border:2px solid #2e7d32"{% endif %}>
+  <div class="flex" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <div><h2 style="margin:0">{{ k.original }}</h2>
+      <span class="muted" style="font-size:12px">erstellt {{ k.erstellt|replace('T', ' ') }}{% if k.benutzer %} von {{ k.benutzer }}{% endif %}{% if k.status == 'fertig' %} · {{ k.kostenstellen }} Kostenstellen · {{ k.zusatz|length }} DN mit Bezugsumwandlung/Firmenradl · Excel {{ 'mit Formeln' if k.formeln else 'mit festen Werten' }}{% endif %}</span></div>
+    <div style="white-space:nowrap">
+      {% if k.status == 'fertig' %}
+      <a class="btn vs" href="/kostenstellen-wb/{{ k.id }}/{{ k.pdf }}" data-vorschau="/kostenstellen-wb/{{ k.id }}/{{ k.pdf }}" data-titel="{{ k.original }} – WB">👁 Vorschau</a>
+      <a class="btn xl" href="/kostenstellen-wb/{{ k.id }}/{{ k.xlsx }}">⬇ Excel</a>
+      <a class="btn pdf" href="/kostenstellen-wb/{{ k.id }}/{{ k.pdf }}">⬇ PDF</a>
+      {% endif %}
+      <a class="btn" href="/kostenstellen-wb/{{ k.id }}">{{ '✎ Auswahl ändern' if k.status == 'fertig' else '➜ Dienstnehmer auswählen' }}</a>
+    </div>
+  </div>
+  {% if k.status == 'fertig' %}
+  <table style="margin-top:10px;max-width:760px">
+    <tr><th>Betrag</th><th class="n">Sachbezug</th><th class="n">Summe</th><th class="n">− Bezugsumw.</th><th class="n">− Firmenradl</th><th class="n">Gesamtsumme</th></tr>
+    <tr><td class="n" style="text-align:left">{{ k.betrag|eur }}</td><td class="n">{{ k.sachbezug|eur }}</td><td class="n">{{ k.summe|eur }}</td>
+      <td class="n">{{ k.bu|eur }}</td><td class="n">{{ k.fr|eur }}</td><td class="n"><strong>{{ k.gesamt_inkl|eur }}</strong></td></tr>
+  </table>
+  {% for c in k.kontrollen %}
+  <div style="font-size:13px;margin-top:4px">Kontrolle {{ c.text }}: {{ c.soll|eur }}
+    {% if (c.soll - c.ist)|abs < 0.005 %}<strong style="color:#2e7d32">✔ OK</strong>{% else %}<strong style="color:#c62828">✘ Differenz {{ (c.ist - c.soll)|eur }}</strong>{% endif %}</div>
+  {% endfor %}
+  {% for w in k.warnungen %}<div style="font-size:13px;color:#a15c00">⚠ {{ w }}</div>{% endfor %}
+  {% if k.zusatz %}
+  <details style="margin-top:8px"{% if k.id == neu %} open{% endif %}>
+    <summary style="cursor:pointer;font-size:13px">Bezugsumwandlung und Firmenradl ({{ k.zusatz|length }} DN)</summary>
+    <table style="margin-top:6px;max-width:640px">
+      <tr><th>DN</th><th>Name</th><th class="n">Bezugsumwandlung</th><th class="n">Firmenradl</th></tr>
+      {% for z in k.zusatz %}<tr><td>{{ z.dn }}</td><td>{{ z.name }}</td><td class="n">{{ z.bu|eur }}{% if z.bu_hand %} <span class="muted" title="von Hand eingetragen">✎</span>{% endif %}</td><td class="n">{{ z.fr|eur }}</td></tr>{% endfor %}
+    </table>
+  </details>
+  {% endif %}
+  {% else %}
+  <p style="color:#a15c00;font-size:13px">Noch nicht berechnet – Dienstnehmer-Auswahl offen.</p>
+  {% endif %}
+  <form method="post" action="/kostenstellen-wb/{{ k.id }}/loeschen" style="margin-top:8px" onsubmit="return confirm('Diese Kostenstellenliste löschen?')">
+    <button class="sec" type="submit" style="font-size:12px;padding:3px 10px">Löschen</button></form>
+</div>
+{% else %}
+<div class="card"><p class="muted">Noch keine Kostenstellenliste WB verarbeitet.</p></div>
+{% endfor %}
+
+<script>
+  (function () {
+    const dz = document.querySelector('.dz'), inp = document.getElementById('ksDatei'), btn = document.getElementById('ksStart');
+    function zeigen() {
+      const ul = dz.querySelector('.dzl'); ul.innerHTML = '';
+      for (const f of inp.files) { const li = document.createElement('li'); li.textContent = f.name; ul.appendChild(li); }
+      dz.classList.toggle('filled', inp.files.length > 0); btn.disabled = !inp.files.length;
+    }
+    ['dragenter', 'dragover'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.add('hover'); }));
+    ['dragleave', 'drop'].forEach(e => dz.addEventListener(e, ev => { ev.preventDefault(); dz.classList.remove('hover'); }));
+    dz.addEventListener('drop', ev => {
+      const f = Array.from(ev.dataTransfer.files).find(x => x.name.toLowerCase().endsWith('.xlsx'));
+      if (f) { const dt = new DataTransfer(); dt.items.add(f); inp.files = dt.files; zeigen(); }
+    });
+    inp.addEventListener('change', zeigen);
+    document.getElementById('ksForm').addEventListener('submit', () => { btn.disabled = true; btn.textContent = 'Wird gelesen …'; });
+  })();
+</script>
+{% endblock %}

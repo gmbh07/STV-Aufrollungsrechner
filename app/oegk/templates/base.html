@@ -166,6 +166,10 @@
         if (u.pathname === p && (u.hash === h || (!best && !u.hash && !h))) best = a;
         if (!best && u.pathname === p && p !== '/' ) best = a;
       });
+      if (!best) nav.querySelectorAll('a[href^="/"]').forEach(a => {
+        const q = new URL(a.getAttribute('href'), location.href).pathname;
+        if (q !== '/' && p.startsWith(q + '/')) best = a;
+      });
       if (!best && p === '/') best = nav.querySelector('a[href="/#import"]');
       if (best) best.classList.add('aktiv');
     }

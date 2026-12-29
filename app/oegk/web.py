@@ -521,8 +521,9 @@ async def wb_auswahl(request: Request):
         return Response("nicht gefunden", 404)
     m["id"] = kid
     gewaehlt = {z["dn"]: z for z in m.get("zusatz") or []}
-    korr = {f'{k["dn"]}|{k["kst"]}': k["betrag"] for k in m.get("korrektur") or []}
-    return render("kostenstellen_wb_auswahl.html", k=m, gewaehlt=gewaehlt, korr=korr, art=art, cfg=ARTEN[art],
+    korr = {f'{k["dn"]}|{k["kst"]}': k["betrag"] for k in m.get("korrektur") or [] if not k.get("aus")}
+    aus = {f'{k["dn"]}|{k["kst"]}' for k in m.get("korrektur") or [] if k.get("aus")}
+    return render("kostenstellen_wb_auswahl.html", k=m, gewaehlt=gewaehlt, korr=korr, aus=aus, art=art, cfg=ARTEN[art],
                   fehler=request.query_params.get("f"))
 
 
@@ -552,7 +553,10 @@ async def wb_berechnen(request: Request):
         korrektur = []
         if cfg["korrektur"]:
             for i, a in enumerate(m.get("zuordnung_auto") or []):
-                if form.get(f"ksel_{i}") == "1":
+                if form.get(f"kaus_{i}") == "1":
+                    korrektur.append({"dn": a["dn"], "name": a["name"], "kst": a["kst"], "betrag": 0.0,
+                                      "auto": a["betrag"], "aus": True})
+                elif form.get(f"ksel_{i}") == "1":
                     v = _betrag(form.get(f"kwert_{i}"))
                     korrektur.append({"dn": a["dn"], "name": a["name"], "kst": a["kst"],
                                       "betrag": v if v is not None else 0.0, "auto": a["betrag"]})

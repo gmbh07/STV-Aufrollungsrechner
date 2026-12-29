@@ -35,6 +35,7 @@ class Posten:
     bu: float = 0.0
     fr: float = 0.0
     ergaenzt: bool = False
+    aus: bool = False               # Sachbezug nicht in die Berechnung einbeziehen
 
     @property
     def sb(self) -> float:
@@ -243,7 +244,10 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
         if not kst:
             raise ValueError(f"DN {dn}: Kostenstelle für die Sachbezug-Korrektur fehlt.")
         p = posten_fuer(dn, str(k.get("name", "")), kst, "die Sachbezug-Korrektur")
-        p.hand = round(float(k.get("betrag") or 0), 2)
+        if k.get("aus"):
+            p.aus, p.hand = True, 0.0
+        else:
+            p.hand = round(float(k.get("betrag") or 0), 2)
     for z in zusatz or []:
         dn, kst = str(z["dn"]), _nr(z.get("kst"))
         if not kst:
@@ -327,7 +331,12 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
             for c in range(c_sb, c_end + 1):
                 ws.cell(r, c)._style = copy(ws.cell(r, i_b)._style)
             z = ws.cell(r, c_sb)
-            if p.hand is not None:
+            if p.aus:
+                z.value = 0.0
+                z.comment = Comment(f"Nicht einbezogen (zugeordnet wären: {p.sachbezug:.2f})", "STV")
+                z.font = Font(name=ws.cell(r, i_b).font.name, sz=ws.cell(r, i_b).font.sz, i=True, color="808080",
+                              strike=True)
+            elif p.hand is not None:
                 z.value = p.hand
                 z.comment = Comment(f"Von Hand korrigiert (automatisch zugeordnet: {p.sachbezug:.2f})", "STV")
                 z.font = Font(name=ws.cell(r, i_b).font.name, sz=ws.cell(r, i_b).font.sz, b=True, i=True,
@@ -381,7 +390,7 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
     for text, soll, col, ref in kontr:
         ist = e.betrag if col == cB else e.sachbezug
         ok = abs(soll - ist) < 0.005
-        ws.cell(r, 1).value = f"Kontrolle: {text}" + (" (Sachbezug von Hand korrigiert)" if col == cS and
+        ws.cell(r, 1).value = f"Kontrolle: {text}" + (" (Sachbezug korrigiert/nicht einbezogen)" if col == cS and
                                                       abs(e.sachbezug - e.sachbezug_auto) >= 0.005 else "")
         if ref:
             setze(ws.cell(r, i_b), ref, soll)
@@ -487,7 +496,7 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
     w = [x * avail for x in (0.07, 0.27, 0.11, 0.11, 0.11, 0.10, 0.11, 0.12)]
     story = [Paragraph(TITEL, st_t),
              Paragraph("Je Dienstnehmer und Kostenstelle; Sachbezug über Dienstnehmer-Nr und Kostenstellen-Nr "
-                       "zugeordnet (rot = von Hand korrigiert); Summe n. Abzug = Betrag + Sachbezug − "
+                       "zugeordnet (rot = von Hand korrigiert, grau = nicht einbezogen); Summe n. Abzug = Betrag + Sachbezug − "
                        "Bezugsumwandlung − Firmenradl.", st_s), Spacer(1, 4 * mm)]
     for d in e.dienstnehmer:
         data = [kopf]
@@ -501,7 +510,10 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
             data.append([p.kst, p.bez + (" (ergänzt)" if p.ergaenzt else ""), fmt(p.betrag),
                          fmt(p.sb) if p.sb or p.hand is not None else "", fmt(p.betrag + p.sb),
                          fmt(p.bu) if p.bu else "", fmt(p.fr) if p.fr else "", fmt(p.betrag + p.sb - p.bu - p.fr)])
-            if p.hand is not None:
+            if p.aus:
+                data[-1][3] = f"({fmt(p.sachbezug)}) nicht einbez."
+                stl += [("TEXTCOLOR", (3, i), (3, i), colors.HexColor("#808080")), ("FONT", (3, i), (3, i), F, 7)]
+            elif p.hand is not None:
                 stl += [("TEXTCOLOR", (3, i), (3, i), colors.HexColor("#B3261E")), ("FONT", (3, i), (3, i), FB, 8.5)]
             elif p.sachbezug:
                 stl += [("FONT", (3, i), (3, i), FB, 8.5), ("BACKGROUND", (3, i), (3, i), colors.HexColor("#FFF6D6"))]

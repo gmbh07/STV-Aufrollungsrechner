@@ -33,17 +33,19 @@
   </table>
   {% if cfg.korrektur %}
   <h3 style="margin:18px 0 4px">Zugeordnete Sachbezüge prüfen</h3>
-  <p class="muted" style="font-size:13px;margin:0 0 6px">Automatisch über Dienstnehmer-Nr und Kostenstellen-Nr zugeordnet. Häkchen setzen, um einen Betrag von Hand zu korrigieren – der Handwert hat Vorrang (leer = 0,00).</p>
+  <p class="muted" style="font-size:13px;margin:0 0 6px">Automatisch über Dienstnehmer-Nr und Kostenstellen-Nr zugeordnet. Erstes Häkchen: Betrag von Hand korrigieren, der Handwert hat Vorrang (leer = 0,00). Zweites Häkchen „nicht einbeziehen“: dieser Sachbezug zählt in keiner Summe mit.</p>
   <table id="korrTab" style="max-width:900px">
-    <tr><th style="width:30px"></th><th>DN</th><th>Name</th><th>Kostenstelle</th><th class="n">zugeordnet</th><th class="n">korrigierter Betrag</th></tr>
+    <tr><th style="width:30px" title="korrigieren">✎</th><th style="width:70px;text-align:center">nicht einbeziehen</th><th>DN</th><th>Name</th><th>Kostenstelle</th><th class="n">zugeordnet</th><th class="n">korrigierter Betrag</th></tr>
     {% for a in k.zuordnung_auto or [] %}{% set kv = korr.get(a.dn ~ '|' ~ a.kst) %}
     <tr>
-      <td><input type="checkbox" class="ksel" name="ksel_{{ loop.index0 }}" value="1" {% if kv is not none %}checked{% endif %}></td>
+      {% set ka = (a.dn ~ '|' ~ a.kst) in aus %}
+      <td><input type="checkbox" class="ksel" name="ksel_{{ loop.index0 }}" value="1" title="Betrag korrigieren" {% if kv is not none %}checked{% endif %}></td>
+      <td style="text-align:center"><input type="checkbox" class="kaus" name="kaus_{{ loop.index0 }}" value="1" title="nicht in die Berechnung einbeziehen" {% if ka %}checked{% endif %}></td>
       <td>{{ a.dn }}</td><td>{{ a.name }}</td><td>{{ a.kst }} {{ a.bez }}</td><td class="n">{{ a.betrag|eur }}</td>
       <td class="n"><input type="text" inputmode="decimal" class="kwert" name="kwert_{{ loop.index0 }}" autocomplete="off" style="width:110px;text-align:right"
              value="{{ kv|eur if kv is not none else '' }}" placeholder="{{ a.betrag|eur }}" {% if kv is none %}disabled{% endif %}></td>
     </tr>
-    {% else %}<tr><td colspan="6" class="muted">Keine Sachbezüge in der Datei.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="7" class="muted">Keine Sachbezüge in der Datei.</td></tr>{% endfor %}
   </table>
   {% endif %}
   <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" name="formeln" value="1" {% if k.formeln %}checked{% endif %}>
@@ -77,9 +79,16 @@
     document.getElementById('wbKeine').addEventListener('click', () => setzen(false));
     zaehlen();
     document.querySelectorAll('#korrTab tr').forEach(tr => {
-      const c = tr.querySelector('.ksel'); if (!c) return;
-      const f = () => { const i = tr.querySelector('.kwert'); i.disabled = !c.checked; tr.style.background = c.checked ? '#fdf1ef' : ''; if (c.checked && !i.value) i.value = i.placeholder; };
-      c.addEventListener('change', f); f();
+      const c = tr.querySelector('.ksel'), x = tr.querySelector('.kaus'); if (!c) return;
+      const f = (ev) => {
+        if (ev && ev.target === x && x.checked) c.checked = false;
+        if (ev && ev.target === c && c.checked) x.checked = false;
+        const i = tr.querySelector('.kwert'); i.disabled = !c.checked;
+        tr.style.background = x.checked ? '#eeeeee' : (c.checked ? '#fdf1ef' : '');
+        tr.style.textDecoration = x.checked ? 'line-through' : '';
+        if (c.checked && !i.value) i.value = i.placeholder;
+      };
+      c.addEventListener('change', f); x.addEventListener('change', f); f();
     });
     document.getElementById('wbForm').addEventListener('submit', () => { const b = document.getElementById('wbStart'); b.disabled = true; b.textContent = 'Wird berechnet …'; });
   })();

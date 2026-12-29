@@ -577,7 +577,7 @@ def _titel(stem: str) -> str:
 # ---------------------------------------------------------------- Neue Abrechnung / frühere Abrechnungen
 ABLAGE = {"archiv": "abgeschlossen", "papierkorb": "papierkorb"}
 PAPIERKORB_TAGE = int(os.environ.get("OEGK_PAPIERKORB_TAGE", "30"))
-_ARBEITSDATEN = ("archiv", "auswertungen", "bereits_verrechnet.json", "korrekturen.json", "kostenstellen")
+_ARBEITSDATEN = ("archiv", "auswertungen", "bereits_verrechnet.json", "korrekturen.json", "kostenstellen", "geladen.json")
 
 
 def _hat_daten() -> bool:
@@ -597,14 +597,19 @@ def neue_abrechnung(archivieren: bool = True) -> Optional[str]:
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         label = alle_monate[-1].replace(".", "-") if alle_monate else "leer"
         ziel = d(ABLAGE["archiv" if archivieren else "papierkorb"]) / f"{stamp}_{label}"
+        n = 2
+        while ziel.exists():                       # zwei Abschlüsse in derselben Sekunde
+            ziel = ziel.with_name(f"{stamp}-{n}_{label}")
+            n += 1
         ziel.mkdir(parents=True)
         for name in _ARBEITSDATEN:
             src = DATA_DIR / name
             if src.exists():
                 shutil.move(str(src), str(ziel / name))
+        gl = geladen(ziel)
         (ziel / "info.json").write_text(json.dumps({
             "erstellt": datetime.now().isoformat(timespec="seconds"), "monate": alle_monate,
-            "archiviert": archivieren}, ensure_ascii=False, indent=1), encoding="utf-8")
+            "archiviert": archivieren, "korrigiert_aus": gl}, ensure_ascii=False, indent=1), encoding="utf-8")
         d("archiv"), d("auswertungen")
         LETZTE_EINGANG.clear()
         log.info("Neue Abrechnung begonnen – bisherige nach %s", ziel)
@@ -639,6 +644,7 @@ def fruehere(art: str = "archiv") -> list[dict]:
             berichte[rel] = {"titel": f"Kostenstellenliste{zus}: {mk.get('original', '')}",
                              "xlsx": f"{rel}/{mk['xlsx']}", "pdf": f"{rel}/{mk['pdf']}"}
         out.append({"name": p.name, "erstellt": info.get("erstellt", ""), "monate": info.get("monate", []),
+                    "korrigiert_aus": info.get("korrigiert_aus"), "eingaben": eingaben(p),
                     "berichte": list(berichte.values()),
                     "belege": sum(1 for _ in (p / "archiv").rglob("*.pdf")) if (p / "archiv").is_dir() else 0})
     return out
@@ -667,6 +673,66 @@ def wiederherstellen(art: str, name: str) -> bool:
                     ziel.unlink()
                 shutil.move(str(src / n), str(ziel))
         shutil.rmtree(src)
+        d("archiv"), d("auswertungen")
+    alle_neu_erzeugen()
+    return True
+
+
+def eingaben(basis: Path) -> dict:
+    """Zählt die manuellen Eingaben eines Abrechnungsstands (aktuell = DATA_DIR oder ein Archivordner)."""
+    def _json(p, leer):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return leer
+    k = _json(basis / "korrekturen.json", {})
+    out = {"felder": len(k) if isinstance(k, (list, dict)) else 0,
+           "verrechnet": len(_json(basis / "bereits_verrechnet.json", [])), "kst": []}
+    for meta in sorted((basis / "kostenstellen").glob("*/meta.json")) if (basis / "kostenstellen").is_dir() else []:
+        m = _json(meta, {})
+        if m.get("art") in ("wb", "jahr"):
+            out["kst"].append({"art": m["art"], "id": meta.parent.name, "original": m.get("original", ""),
+                               "zusatz": len(m.get("zusatz") or []), "korrektur": len(m.get("korrektur") or []),
+                               "ausgenommen": len(m.get("ausgenommen") or [])})
+    return out
+
+
+def geladen(basis: Optional[Path] = None) -> Optional[dict]:
+    """Info, aus welchem Archiv der aktuelle Stand zum Korrigieren geladen wurde (sonst None)."""
+    p = (basis or DATA_DIR) / "geladen.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def laden(art: str, name: str) -> bool:
+    """Archivierte Abrechnung als Kopie zur aktuellen machen, um sie samt manueller Eingaben zu korrigieren.
+    Der Archivstand bleibt unverändert erhalten; eine gerade laufende Abrechnung wird vorher archiviert."""
+    with LOCK:
+        src = ablage_pfad(art, name)
+        if not src:
+            return False
+        neue_abrechnung(archivieren=True)
+        for n in _ARBEITSDATEN:
+            ziel = DATA_DIR / n
+            if ziel.is_dir():
+                shutil.rmtree(ziel)
+            elif ziel.exists():
+                ziel.unlink()
+            if n == "geladen.json":
+                continue
+            if (src / n).is_dir():
+                shutil.copytree(src / n, ziel)
+            elif (src / n).exists():
+                shutil.copy2(src / n, ziel)
+        try:
+            info = json.loads((src / "info.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            info = {}
+        (DATA_DIR / "geladen.json").write_text(json.dumps({
+            "art": art, "name": name, "monate": info.get("monate", []), "abgeschlossen": info.get("erstellt", ""),
+            "geladen": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False, indent=1), encoding="utf-8")
         d("archiv"), d("auswertungen")
     alle_neu_erzeugen()
     return True

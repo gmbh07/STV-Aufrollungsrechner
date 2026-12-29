@@ -5,7 +5,9 @@
     <tr><th>Abrechnung</th><th>Monate</th><th>Belege</th><th>Auswertungen</th><th></th></tr>
     {% for a in eintraege %}
     <tr>
-      <td style="white-space:nowrap"><strong>{{ a.monate[-1] if a.monate else a.name }}</strong><br><span class="muted" style="font-size:12px">abgeschlossen {{ a.erstellt|replace('T', ' ') }}</span></td>
+      <td style="white-space:nowrap"><strong>{{ a.monate[-1] if a.monate else a.name }}</strong><br><span class="muted" style="font-size:12px">abgeschlossen {{ a.erstellt|replace('T', ' ') }}</span>
+        {% if a.korrigiert_aus %}<br><span style="font-size:11px;color:#a15c00">korrigierte Fassung von {{ a.korrigiert_aus.monate[-1] if a.korrigiert_aus.monate else a.korrigiert_aus.name }} ({{ a.korrigiert_aus.abgeschlossen|replace('T', ' ') }})</span>{% endif %}
+        <br><span class="muted" style="font-size:11px">Eingaben: {{ a.eingaben.felder }} Felder · {{ a.eingaben.verrechnet }} DN nicht berücksichtigt{% for k in a.eingaben.kst %} · KST {{ 'WB' if k.art == 'wb' else 'jährl.' }}: {{ k.zusatz }} BU/FR{% if k.korrektur %}, {{ k.korrektur }} Korr.{% endif %}{% if k.ausgenommen %}, {{ k.ausgenommen }} DN ausgen.{% endif %}{% endfor %}</span></td>
       <td style="font-size:12px">{{ a.monate|join(', ') }}</td>
       <td class="n">{{ a.belege }}</td>
       <td style="font-size:13px">
@@ -16,9 +18,13 @@
         </div>
         {% else %}<span class="muted">keine</span>{% endfor %}
       </td>
-      <td><form method="post" action="/abrechnungen/{{ art }}/{{ a.name }}/wiederherstellen"
-                onsubmit="return confirm('Diese Abrechnung wiederherstellen? Die aktuelle wird dabei archiviert.')">
-            <button class="sec" type="submit">Wiederherstellen</button></form></td>
+      <td style="white-space:nowrap">
+        <form method="post" action="/abrechnungen/{{ art }}/{{ a.name }}/laden" style="margin-bottom:4px"
+              onsubmit="return confirm('Diese Abrechnung laden, um sie samt manueller Eingaben zu korrigieren? Der Archivstand bleibt erhalten; eine laufende Abrechnung wird vorher archiviert.')">
+          <button type="submit" title="Als Kopie laden und korrigieren – Archiv bleibt unverändert">✎ Laden &amp; korrigieren</button></form>
+        <form method="post" action="/abrechnungen/{{ art }}/{{ a.name }}/wiederherstellen"
+              onsubmit="return confirm('Diese Abrechnung wiederherstellen? Sie wird aus dem {{ 'Archiv' if art == 'archiv' else 'Papierkorb' }} genommen, die aktuelle wird dabei archiviert.')">
+          <button class="sec" type="submit">Wiederherstellen</button></form></td>
     </tr>
     {% endfor %}
   </table>

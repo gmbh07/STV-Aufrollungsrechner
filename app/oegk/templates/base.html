@@ -149,7 +149,17 @@
   {% endfor %}
   {% endfor %}
 </aside>{% endif %}
-<main>{% block content %}{% endblock %}</main>
+<main>{% if geladen %}
+<div class="card" style="border-left:5px solid #a15c00;padding:10px 16px;font-size:13px">
+  <strong>✎ Korrektur der archivierten Abrechnung {{ geladen.monate[-1] if geladen.monate else geladen.name }}</strong>
+  <span class="muted">(abgeschlossen {{ geladen.abgeschlossen|replace('T', ' ') }}, geladen {{ geladen.geladen|replace('T', ' ') }}; der Archivstand bleibt unverändert)</span><br>
+  Manuelle Eingaben prüfen und ändern:
+  {% if darf('aufrollung') %}<a href="/#felder">Leere Felder ({{ geladen.eingaben.felder }} Eingaben)</a> ·
+  <a href="/auswahl">Dienstnehmer-Auswahl ({{ geladen.eingaben.verrechnet }} nicht berücksichtigt)</a>{% endif %}
+  {% for k in geladen.eingaben.kst %}{% if darf('kostenstellen_' ~ k.art) %} · <a href="/kostenstellen-{{ k.art }}/{{ k.id }}">{{ 'Kostenstellenliste WB' if k.art == 'wb' else 'Kostenstellenliste jährlich' }} „{{ k.original }}“ ({{ k.zusatz }} BU/FR{% if k.art == 'jahr' %}, {{ k.korrektur }} Korrekturen, {{ k.ausgenommen }} DN ausgenommen{% endif %})</a>{% endif %}{% endfor %}<br>
+  <span class="muted">Fertig? Mit „＋ Neue Abrechnung“ → „archivieren“ wird die korrigierte Fassung zusätzlich unter „Frühere Abrechnungen“ abgelegt.</span>
+</div>
+{% endif %}{% block content %}{% endblock %}</main>
 </div>
 <script>
   (function () {

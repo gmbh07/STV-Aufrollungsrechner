@@ -48,6 +48,10 @@ def render(name: str, status: int = 200, **ctx) -> HTMLResponse:
     ctx.setdefault("hat_daten", store._hat_daten())
     ctx.setdefault("menue", menu.menue(user) if user else [])
     ctx.setdefault("papierkorb_tage", store.PAPIERKORB_TAGE)
+    gl = store.geladen() if user else None
+    if gl:
+        gl = dict(gl, eingaben=store.eingaben(store.DATA_DIR))
+    ctx.setdefault("geladen", gl)
     return HTMLResponse(TPL.get_template(name).render(**ctx), status_code=status)
 
 
@@ -302,6 +306,11 @@ async def abrechnung_download(request: Request):
     mt = "application/pdf" if p.suffix == ".pdf" else \
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return FileResponse(p, media_type=mt, filename=p.name, content_disposition_type=_dispo(request, p))
+
+
+async def abrechnung_laden(request: Request):
+    ok = store.laden(request.path_params["art"], request.path_params["name"])
+    return RedirectResponse("/?neu=geladen#uebersicht" if ok else "/abrechnungen", 303)
 
 
 async def abrechnung_wiederherstellen(request: Request):
@@ -697,6 +706,7 @@ app = Starlette(
         Route("/abrechnungen", abrechnungen),
         Route("/abrechnungen/{art}/{name}/download/{datei:path}", abrechnung_download),
         Route("/abrechnungen/{art}/{name}/wiederherstellen", abrechnung_wiederherstellen, methods=["POST"]),
+        Route("/abrechnungen/{art}/{name}/laden", abrechnung_laden, methods=["POST"]),
         Route("/download/{name}", download),
         Route("/neu-erzeugen", neu_erzeugen, methods=["POST"]),
         Route("/update", update_seite),

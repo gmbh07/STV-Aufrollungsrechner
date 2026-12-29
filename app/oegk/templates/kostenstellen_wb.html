@@ -45,8 +45,8 @@
   <details style="margin-top:8px"{% if k.id == neu %} open{% endif %}>
     <summary style="cursor:pointer;font-size:13px">Bezugsumwandlung und Firmenradl ({{ k.zusatz|length }} DN)</summary>
     <table style="margin-top:6px;max-width:640px">
-      <tr><th>DN</th><th>Name</th><th class="n">Bezugsumwandlung</th><th class="n">Firmenradl</th></tr>
-      {% for z in k.zusatz %}<tr><td>{{ z.dn }}</td><td>{{ z.name }}</td><td class="n">{{ z.bu|eur }}{% if z.bu_hand %} <span class="muted" title="von Hand eingetragen">✎</span>{% endif %}</td><td class="n">{{ z.fr|eur }}</td></tr>{% endfor %}
+      <tr><th>DN</th><th>Name</th><th>Kostenstelle</th><th class="n">Bezugsumwandlung</th><th class="n">Firmenradl</th></tr>
+      {% for z in k.zusatz %}<tr><td>{{ z.dn }}</td><td>{{ z.name }}</td><td>{{ z.kst }}</td><td class="n">{{ z.bu|eur }}{% if z.bu_hand %} <span class="muted" title="von Hand eingetragen">✎</span>{% endif %}</td><td class="n">{{ z.fr|eur }}</td></tr>{% endfor %}
     </table>
   </details>
   {% endif %}

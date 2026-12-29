@@ -479,6 +479,7 @@ async def wb_upload(request: Request):
     (ziel / "eingabe.xlsx").write_bytes(data)
     try:
         dn = kostenstellen.dienstnehmer(ziel / "eingabe.xlsx")
+        kst_liste = kostenstellen.kostenstellen_liste(ziel / "eingabe.xlsx")
     except Exception as ex:  # noqa: BLE001
         log.warning("Kostenstellenliste WB %s: %s", original, ex)
         import shutil
@@ -487,7 +488,7 @@ async def wb_upload(request: Request):
         return RedirectResponse(zurueck + quote(msg), 303)
     meta = {"art": "wb", "status": "auswahl", "original": original,
             "erstellt": datetime.now().isoformat(timespec="seconds"), "benutzer": request.state.user["name"],
-            "formeln": form.get("formeln") == "1", "dienstnehmer": dn, "bu_alle": None, "zusatz": []}
+            "formeln": form.get("formeln") == "1", "dienstnehmer": dn, "kst_liste": kst_liste, "bu_alle": None, "zusatz": []}
     (ziel / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return RedirectResponse(f"/kostenstellen-wb/{kid}", 303)
 
@@ -517,7 +518,10 @@ async def wb_berechnen(request: Request):
                 continue
             bu_hand = _betrag(form.get(f"bu_{d['dn']}"))
             fr = _betrag(form.get(f"fr_{d['dn']}"))
-            zusatz.append({"dn": d["dn"], "name": d["name"],
+            kst = str(form.get(f"kst_{d['dn']}") or "").strip().split(" ")[0]
+            if not re.fullmatch(r"[\w.-]{1,20}", kst):
+                raise ValueError(f"DN {d['dn']} {d['name']}: bitte die Kostenstelle für Bezugsumwandlung/Firmenradl angeben.")
+            zusatz.append({"dn": d["dn"], "name": d["name"], "kst": kst,
                            "bu": bu_hand if bu_hand is not None else (bu_alle or 0.0),
                            "bu_hand": bu_hand is not None, "fr": fr or 0.0})
     except ValueError as ex:

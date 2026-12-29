@@ -568,7 +568,7 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
     avail = A4[0] - 24 * mm
     wbm = e.zusatz is not None
     w = [x * avail for x in (0.12, 0.40, 0.16, 0.16, 0.16)]
-    wk = [x * avail for x in (0.07, 0.25, 0.11, 0.10, 0.11, 0.11, 0.11, 0.14)] if wbm else w
+    wk = [x * avail for x in (0.06, 0.24, 0.11, 0.11, 0.11, 0.11, 0.12, 0.14)] if wbm else w
     titel = TITEL_WB if e.zusatz is not None else "Kostenstellenliste inkl. Sachbezug"
     story = [Paragraph(titel, st_t),
              Paragraph("Betrag je Dienstnehmer und Kostenstelle, Sachbezug aus Blatt „Kostenstellen Sachbezug“ "
@@ -583,7 +583,7 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                 zl += [fmt(d.bu) if d.bu else "", fmt(d.fr) if d.fr else "", fmt(d.betrag + d.sachbezug - d.bu - d.fr)]
             data.append(zl)
         sb, ss = sum(d.betrag for d in k.dn), sum(d.sachbezug for d in k.dn)
-        zl = ["", f"Summe Kostenstelle {k.nr}", fmt(sb), fmt(ss), fmt(sb + ss)]
+        zl = ["", f"Summe {'KST' if wbm else 'Kostenstelle'} {k.nr}", fmt(sb), fmt(ss), fmt(sb + ss)]
         if wbm:
             su, sf = sum(d.bu for d in k.dn), sum(d.fr for d in k.dn)
             zl += [fmt(su), fmt(sf), fmt(sb + ss - su - sf)]
@@ -605,11 +605,14 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                     stl.append(("BACKGROUND", (c, i), (c, i), colors.HexColor("#E3F0FB")))
         t.setStyle(TableStyle(stl))
         story.append(KeepTogether([Paragraph(f"{k.nr} · {k.name}", st_k), Spacer(1, 1 * mm), t, Spacer(1, 4 * mm)]))
-    tz = ["", "Gesamt alle Kostenstellen", fmt(e.betrag), fmt(e.sachbezug), fmt(e.betrag + e.sachbezug)]
+    st_l = ParagraphStyle("l", fontName=F, fontSize=8, leading=10)
+    st_lb = ParagraphStyle("lb", fontName=FB, fontSize=9.5, leading=12)
+    tz = [Paragraph("Gesamt alle Kostenstellen", st_lb), "", fmt(e.betrag), fmt(e.sachbezug), fmt(e.betrag + e.sachbezug)]
     if wbm:
         tz += [fmt(e.bu), fmt(e.fr), fmt(e.gesamt_inkl)]
     tot = Table([tz], colWidths=wk)
-    tot.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), FB, 9.5), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+    tot.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), FB, 8.5 if wbm else 9.5), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                             ("SPAN", (0, 0), (1, 0)), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                              ("LINEABOVE", (0, 0), (-1, 0), 1.2, colors.black)]))
     story.append(tot)
     zeilen = []
@@ -618,11 +621,14 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
     if e.sachbezug_liste is not None:
         zeilen.append(("Kontrolle Sachbezug lt. „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug))
     if zeilen:
-        kt = Table([[t_, "", fmt(s), "OK" if abs(s - i) < 0.005 else f"Diff. {fmt(i - s)}", ""] for t_, s, i in zeilen],
-                   colWidths=w)
-        sty = [("FONT", (0, 0), (-1, -1), F, 8.5), ("ALIGN", (2, 0), (-1, -1), "RIGHT"), ("SPAN", (0, 0), (1, 0))]
+        leer = [""] * (len(wk) - 4)
+        kt = Table([[Paragraph(t_, st_l), "", fmt(s), "OK" if abs(s - i) < 0.005 else f"Diff. {fmt(i - s)}"] + leer
+                    for t_, s, i in zeilen], colWidths=wk)
+        sty = [("FONT", (0, 0), (-1, -1), F, 8.5), ("ALIGN", (2, 0), (2, -1), "RIGHT"),
+               ("ALIGN", (3, 0), (3, -1), "LEFT"), ("LEFTPADDING", (3, 0), (3, -1), 10),
+               ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
         for n, (_, s, i) in enumerate(zeilen):
-            sty += [("SPAN", (0, n), (1, n)),
+            sty += [("SPAN", (0, n), (1, n)), ("SPAN", (3, n), (-1, n)),
                     ("TEXTCOLOR", (3, n), (3, n), colors.HexColor("#1E7B34" if abs(s - i) < 0.005 else "#B3261E")),
                     ("FONT", (3, n), (3, n), FB, 8.5)]
         kt.setStyle(TableStyle(sty))
@@ -632,7 +638,7 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
         for z in e.zusatz:
             data.append([z["dn"], z["name"], z.get("kst", ""), fmt(z["bu"]), fmt(z["fr"]), fmt(z["bu"] + z["fr"])])
         data.append(["", "Summe", "", fmt(e.bu), fmt(e.fr), fmt(e.bu + e.fr)])
-        w = [x * avail for x in (0.10, 0.34, 0.14, 0.14, 0.14, 0.14)]
+        w = [x * avail for x in (0.08, 0.36, 0.14, 0.14, 0.14, 0.14)]
         t = Table(data, colWidths=w, repeatRows=1)
         t.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), F, 8.5), ("FONT", (0, 0), (-1, 0), FB, 8.5),
                                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1C3550")),
@@ -641,13 +647,13 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                                ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F3F3F3")),
                                ("FONT", (0, -1), (-1, -1), FB, 8.5),
                                ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
-        g = Table([["", "Gesamt alle Kostenstellen (Betrag + Sachbezug)", "", "", "", fmt(e.betrag + e.sachbezug)],
-                   ["", "− Bezugsumwandlung", "", "", "", fmt(e.bu)],
-                   ["", "− Firmenradl", "", "", "", fmt(e.fr)],
-                   ["", "Gesamtsumme nach Abzug Bezugsumwandlung und Firmenradl", "", "", "", fmt(e.gesamt_inkl)]], colWidths=w)
+        g = Table([["Gesamt alle Kostenstellen (Betrag + Sachbezug)", "", "", "", "", fmt(e.betrag + e.sachbezug)],
+                   ["− Bezugsumwandlung", "", "", "", "", fmt(e.bu)],
+                   ["− Firmenradl", "", "", "", "", fmt(e.fr)],
+                   ["Gesamtsumme nach Abzug Bezugsumwandlung und Firmenradl", "", "", "", "", fmt(e.gesamt_inkl)]], colWidths=w)
         g.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), F, 9), ("ALIGN", (5, 0), (5, -1), "RIGHT"),
-                               ("SPAN", (1, 0), (4, 0)), ("SPAN", (1, 1), (4, 1)), ("SPAN", (1, 2), (4, 2)),
-                               ("SPAN", (1, 3), (4, 3)), ("FONT", (0, 3), (-1, 3), FB, 10),
+                               ("SPAN", (0, 0), (4, 0)), ("SPAN", (0, 1), (4, 1)), ("SPAN", (0, 2), (4, 2)),
+                               ("SPAN", (0, 3), (4, 3)), ("FONT", (0, 3), (-1, 3), FB, 10),
                                ("LINEABOVE", (0, 3), (-1, 3), 1.2, colors.black)]))
         story.append(KeepTogether([Spacer(1, 5 * mm), Paragraph("Bezugsumwandlung und Firmenradl", st_k),
                                    Spacer(1, 1 * mm), t, Spacer(1, 3 * mm), g]))

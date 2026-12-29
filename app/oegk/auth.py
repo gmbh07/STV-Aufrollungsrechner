@@ -28,6 +28,7 @@ RECHTE = {
     "archiv": "Frühere (archivierte) Abrechnungen ansehen, herunterladen und wiederherstellen",
     "kostenstellen": "Kostenstellenliste: Sachbezug den Dienstnehmern je Kostenstelle zuordnen (Weitere Berechnungen)",
     "kostenstellen_wb": "Kostenstellenliste WB: wie Kostenstellenliste, zusätzlich Bezugsumwandlung und Firmenradl (Weitere Berechnungen)",
+    "kostenstellen_jahr": "Kostenstellenliste - Jährlich: Zuordnung nach Dienstnehmer und Kostenstelle, Bezugsumwandlung, Firmenradl, Sachbezug-Korrektur (Weitere Berechnungen)",
     "update": "Programm-Updates einspielen",
     "admin": "Benutzerverwaltung (Benutzer anlegen, Rechte vergeben) – umfasst alle Rechte",
 }
@@ -41,6 +42,7 @@ PFADE = [
     ("/abrechnungen", "archiv"),
     ("/neue-abrechnung", "abschliessen"),
     ("/kostenstellen-wb", "kostenstellen_wb"),
+    ("/kostenstellen-jahr", "kostenstellen_jahr"),
     ("/kostenstellen", "kostenstellen"),
     ("/", "aufrollung"),
 ]
@@ -154,7 +156,7 @@ def recht_fuer(pfad: str) -> Optional[str]:
 
 
 def startseite(user: dict) -> str:
-    for recht, ziel in (("aufrollung", "/"), ("kostenstellen", "/kostenstellen"), ("kostenstellen_wb", "/kostenstellen-wb"), ("archiv", "/abrechnungen"),
+    for recht, ziel in (("aufrollung", "/"), ("kostenstellen", "/kostenstellen"), ("kostenstellen_wb", "/kostenstellen-wb"), ("kostenstellen_jahr", "/kostenstellen-jahr"), ("archiv", "/abrechnungen"),
                         ("update", "/update"),
                         ("admin", "/benutzer")):
         if recht in user["rechte"]:

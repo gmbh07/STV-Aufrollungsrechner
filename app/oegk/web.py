@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import auth, kostenstellen, menu, store, update
+from . import auth, kostenstellen, kostenstellen_dn, menu, store, update
 from .compare import fmt
 from .parser import TYPES
 
@@ -424,7 +424,7 @@ async def ks_upload(request: Request):
 
 async def ks_datei(request: Request):
     kid, datei = request.path_params["kid"], Path(request.path_params["datei"]).name
-    art = "wb" if request.url.path.startswith("/kostenstellen-wb/") else ""
+    art = _art_von(request)
     if _ks_meta(kid, art) is None:
         return Response("nicht gefunden", 404)
     p = _ks_dir() / kid / datei
@@ -437,14 +437,30 @@ async def ks_datei(request: Request):
 
 async def ks_loeschen(request: Request):
     kid = request.path_params["kid"]
-    art = "wb" if request.url.path.startswith("/kostenstellen-wb/") else ""
+    art = _art_von(request)
     if _ks_meta(kid, art) is not None:
         import shutil
         shutil.rmtree(_ks_dir() / kid)
-    return RedirectResponse("/kostenstellen-wb" if art else "/kostenstellen", 303)
+    return RedirectResponse(ARTEN[art]["pfad"] if art else "/kostenstellen", 303)
 
 
-# ---------------------------------------------------------------- Weitere Berechnungen: Kostenstellenliste WB
+# ---------------------------------------------------------------- Weitere Berechnungen: Kostenstellenliste WB / jährlich
+# Beide Varianten laufen gleich ab (Upload -> DN-Auswahl mit Bezugsumwandlung/Firmenradl/Kostenstelle -> Berechnung);
+# „jahr“ ordnet nach Dienstnehmer + Kostenstellen-Nr zu und erlaubt zusätzlich die Handkorrektur des Sachbezugs.
+ARTEN = {
+    "wb": {"pfad": "/kostenstellen-wb", "modul": kostenstellen, "titel": "Kostenstellenliste WB",
+           "zusatz_name": " - inkl Sachbezug BU FR", "korrektur": False},
+    "jahr": {"pfad": "/kostenstellen-jahr", "modul": kostenstellen_dn, "titel": "Kostenstellenliste - Jährlich",
+             "zusatz_name": " - inkl Sachbezug BU FR jaehrlich", "korrektur": True},
+}
+
+
+def _art_von(request: Request) -> str:
+    for art, cfg in ARTEN.items():
+        if request.url.path == cfg["pfad"] or request.url.path.startswith(cfg["pfad"] + "/"):
+            return art
+    return ""
+
 def _betrag(v) -> Optional[float]:
     """Eingabe „1.234,56“, „50,5“ oder „50.5“ -> float; leer -> None."""
     t = str(v or "").strip().replace("€", "").replace(" ", "")
@@ -459,14 +475,17 @@ def _betrag(v) -> Optional[float]:
 
 
 async def wb_seite(request: Request):
-    return render("kostenstellen_wb.html", liste=_ks_liste("wb"), fehler=request.query_params.get("f"),
-                  neu=request.query_params.get("neu"))
+    art = _art_von(request)
+    return render("kostenstellen_wb.html", liste=_ks_liste(art), fehler=request.query_params.get("f"),
+                  neu=request.query_params.get("neu"), art=art, cfg=ARTEN[art])
 
 
 async def wb_upload(request: Request):
+    art = _art_von(request)
+    cfg, mod = ARTEN[art], ARTEN[art]["modul"]
     form = await request.form(max_files=1)
     f = form.get("datei")
-    zurueck = "/kostenstellen-wb?f="
+    zurueck = cfg["pfad"] + "?f="
     if not getattr(f, "filename", None):
         return RedirectResponse(zurueck + quote("Bitte eine Excel-Datei auswählen."), 303)
     data = await f.read()
@@ -478,34 +497,40 @@ async def wb_upload(request: Request):
     original = Path(f.filename).name
     (ziel / "eingabe.xlsx").write_bytes(data)
     try:
-        dn = kostenstellen.dienstnehmer(ziel / "eingabe.xlsx")
-        kst_liste = kostenstellen.kostenstellen_liste(ziel / "eingabe.xlsx")
+        dn = mod.dienstnehmer(ziel / "eingabe.xlsx")
+        kst_liste = mod.kostenstellen_liste(ziel / "eingabe.xlsx")
+        zuordnung_auto = mod.zuordnungen(ziel / "eingabe.xlsx") if cfg["korrektur"] else []
     except Exception as ex:  # noqa: BLE001
-        log.warning("Kostenstellenliste WB %s: %s", original, ex)
+        log.warning("%s %s: %s", cfg["titel"], original, ex)
         import shutil
         shutil.rmtree(ziel)
         msg = str(ex) if isinstance(ex, ValueError) else f"Datei konnte nicht gelesen werden ({ex.__class__.__name__})."
         return RedirectResponse(zurueck + quote(msg), 303)
-    meta = {"art": "wb", "status": "auswahl", "original": original,
+    meta = {"art": art, "status": "auswahl", "original": original, "zuordnung_auto": zuordnung_auto, "korrektur": [],
             "erstellt": datetime.now().isoformat(timespec="seconds"), "benutzer": request.state.user["name"],
             "formeln": form.get("formeln") == "1", "dienstnehmer": dn, "kst_liste": kst_liste, "bu_alle": None, "zusatz": []}
     (ziel / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    return RedirectResponse(f"/kostenstellen-wb/{kid}", 303)
+    return RedirectResponse(f"{cfg['pfad']}/{kid}", 303)
 
 
 async def wb_auswahl(request: Request):
+    art = _art_von(request)
     kid = request.path_params["kid"]
-    m = _ks_meta(kid, "wb")
+    m = _ks_meta(kid, art)
     if m is None:
         return Response("nicht gefunden", 404)
     m["id"] = kid
     gewaehlt = {z["dn"]: z for z in m.get("zusatz") or []}
-    return render("kostenstellen_wb_auswahl.html", k=m, gewaehlt=gewaehlt, fehler=request.query_params.get("f"))
+    korr = {f'{k["dn"]}|{k["kst"]}': k["betrag"] for k in m.get("korrektur") or []}
+    return render("kostenstellen_wb_auswahl.html", k=m, gewaehlt=gewaehlt, korr=korr, art=art, cfg=ARTEN[art],
+                  fehler=request.query_params.get("f"))
 
 
 async def wb_berechnen(request: Request):
+    art = _art_von(request)
+    cfg, mod = ARTEN[art], ARTEN[art]["modul"]
     kid = request.path_params["kid"]
-    m = _ks_meta(kid, "wb")
+    m = _ks_meta(kid, art)
     if m is None:
         return Response("nicht gefunden", 404)
     form = await request.form()
@@ -524,20 +549,28 @@ async def wb_berechnen(request: Request):
             zusatz.append({"dn": d["dn"], "name": d["name"], "kst": kst,
                            "bu": bu_hand if bu_hand is not None else (bu_alle or 0.0),
                            "bu_hand": bu_hand is not None, "fr": fr or 0.0})
+        korrektur = []
+        if cfg["korrektur"]:
+            for i, a in enumerate(m.get("zuordnung_auto") or []):
+                if form.get(f"ksel_{i}") == "1":
+                    v = _betrag(form.get(f"kwert_{i}"))
+                    korrektur.append({"dn": a["dn"], "name": a["name"], "kst": a["kst"],
+                                      "betrag": v if v is not None else 0.0, "auto": a["betrag"]})
     except ValueError as ex:
-        return RedirectResponse(f"/kostenstellen-wb/{kid}?f=" + quote(str(ex)), 303)
+        return RedirectResponse(f"{cfg['pfad']}/{kid}?f=" + quote(str(ex)), 303)
     formeln = form.get("formeln") == "1"
-    stem = kostenstellen.dateiname(m["original"]).replace(" - inkl Sachbezug", " - inkl Sachbezug BU FR")
+    stem = kostenstellen.dateiname(m["original"]).replace(" - inkl Sachbezug", cfg["zusatz_name"])
     for alt in (m.get("xlsx"), m.get("pdf")):
         if alt and (ziel / alt).is_file():
             (ziel / alt).unlink()
     try:
-        e = kostenstellen.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf",
-                                    formeln=formeln, zusatz=zusatz)
+        extra = {"korrektur": korrektur} if cfg["korrektur"] else {}
+        e = mod.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf",
+                          formeln=formeln, zusatz=zusatz, **extra)
     except Exception as ex:  # noqa: BLE001
-        log.warning("Kostenstellenliste WB %s: %s", m["original"], ex)
+        log.warning("%s %s: %s", cfg["titel"], m["original"], ex)
         msg = str(ex) if isinstance(ex, ValueError) else f"Berechnung fehlgeschlagen ({ex.__class__.__name__})."
-        return RedirectResponse(f"/kostenstellen-wb/{kid}?f=" + quote(msg), 303)
+        return RedirectResponse(f"{cfg['pfad']}/{kid}?f=" + quote(msg), 303)
     kontrollen = []
     if e.gesamt_liste is not None:
         kontrollen.append({"text": "Betrag lt. „Kostenstellenliste Gesamt“", "soll": e.gesamt_liste, "ist": e.betrag})
@@ -545,14 +578,17 @@ async def wb_berechnen(request: Request):
         kontrollen.append({"text": "Sachbezug lt. „Kostenstellen Sachbezug“", "soll": e.sachbezug_liste, "ist": e.sachbezug})
     m.update({"status": "fertig", "xlsx": f"{stem}.xlsx", "pdf": f"{stem}.pdf", "formeln": formeln,
               "berechnet": datetime.now().isoformat(timespec="seconds"), "benutzer": request.state.user["name"],
-              "bu_alle": bu_alle, "zusatz": zusatz, "kostenstellen": len(e.kostenstellen),
+              "bu_alle": bu_alle, "zusatz": zusatz, "korrektur": korrektur,
+              "kostenstellen": len(e.kostenstellen) if hasattr(e, "kostenstellen") else len(e.dienstnehmer),
               "betrag": e.betrag, "sachbezug": e.sachbezug, "summe": round(e.betrag + e.sachbezug, 2),
               "bu": e.bu, "fr": e.fr, "gesamt_inkl": e.gesamt_inkl, "kontrollen": kontrollen,
               "warnungen": e.warnungen,
               "zuordnung": [{"kst": k.nr, "name": k.name, "dn": d.dn, "dn_name": d.name, "betrag": d.sachbezug}
-                            for k in e.kostenstellen for d in k.dn if d.sachbezug]})
+                            for k in e.kostenstellen for d in k.dn if d.sachbezug] if hasattr(e, "kostenstellen") else
+                           [{"kst": p.kst, "name": p.bez, "dn": d.dn, "dn_name": d.name, "betrag": p.sb}
+                            for d in e.dienstnehmer for p in d.posten if p.sb or p.hand is not None]})
     (ziel / "meta.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-    return RedirectResponse(f"/kostenstellen-wb?neu={kid}", 303)
+    return RedirectResponse(f"{cfg['pfad']}?neu={kid}", 303)
 
 
 # ---------------------------------------------------------------- Anmeldung / Benutzer
@@ -665,6 +701,12 @@ app = Starlette(
         Route("/kostenstellen-wb/{kid}", wb_berechnen, methods=["POST"]),
         Route("/kostenstellen-wb/{kid}/loeschen", ks_loeschen, methods=["POST"]),
         Route("/kostenstellen-wb/{kid}/{datei}", ks_datei),
+        Route("/kostenstellen-jahr", wb_seite),
+        Route("/kostenstellen-jahr", wb_upload, methods=["POST"]),
+        Route("/kostenstellen-jahr/{kid}", wb_auswahl),
+        Route("/kostenstellen-jahr/{kid}", wb_berechnen, methods=["POST"]),
+        Route("/kostenstellen-jahr/{kid}/loeschen", ks_loeschen, methods=["POST"]),
+        Route("/kostenstellen-jahr/{kid}/{datei}", ks_datei),
         Route("/kostenstellen", ks_seite),
         Route("/kostenstellen", ks_upload, methods=["POST"]),
         Route("/kostenstellen/{kid}/loeschen", ks_loeschen, methods=["POST"]),

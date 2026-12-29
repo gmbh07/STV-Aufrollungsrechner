@@ -25,6 +25,7 @@ def menue(user: dict | None = None) -> list[dict]:
         {"titel": "Weitere Berechnungen", "eintraege": [
             {"label": "Kostenstellenliste", "href": "/kostenstellen", "icon": "▦", "recht": "kostenstellen"},
             {"label": "Kostenstellenliste WB", "href": "/kostenstellen-wb", "icon": "▦", "recht": "kostenstellen_wb"},
+            {"label": "Kostenstellenliste - Jährlich", "href": "/kostenstellen-jahr", "icon": "▦", "recht": "kostenstellen_jahr"},
         ]},
         {"titel": "Verwaltung", "eintraege": [
             {"label": "Neue Abrechnung", "href": "#neu", "icon": "＋", "id": "menuNeu", "recht": "abschliessen"},

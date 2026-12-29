@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 {% if fehler %}<div class="card" style="border-left:5px solid #c62828;padding:10px 16px;color:#c62828"><strong>{{ fehler }}</strong></div>{% endif %}
-<form class="card" method="post" action="/kostenstellen-wb/{{ k.id }}" id="wbForm">
-  <h2>Kostenstellenliste WB – Dienstnehmer auswählen</h2>
-  <p class="muted" style="font-size:13px;margin-top:-6px">{{ k.original }} · {{ k.dienstnehmer|length }} Dienstnehmer. Häkchen setzen schaltet für diesen Dienstnehmer die Felder <strong>Bezugsumwandlung</strong> und <strong>Firmenradl</strong> frei. Beide Beträge werden in der angegebenen <strong>Kostenstelle</strong> abgezogen; die Kostenstelle trägst du selbst ein, ohne sie lässt sich nicht berechnen und damit auch von der Gesamtsumme.</p>
+<form class="card" method="post" action="{{ cfg.pfad }}/{{ k.id }}" id="wbForm">
+  <h2>{{ cfg.titel }} – Dienstnehmer auswählen</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">{{ k.original }} · {{ k.dienstnehmer|length }} Dienstnehmer. Häkchen setzen schaltet für diesen Dienstnehmer die Felder <strong>Bezugsumwandlung</strong> und <strong>Firmenradl</strong> frei. Beide Beträge werden in der angegebenen <strong>Kostenstelle</strong> abgezogen und damit auch von der Gesamtsumme. Die Kostenstelle trägst du selbst ein, ohne sie lässt sich nicht berechnen.</p>
   <div class="flex" style="gap:14px;flex-wrap:wrap;align-items:flex-end;margin:6px 0 12px">
     <label style="font-size:13px">Bezugsumwandlung für alle ausgewählten Dienstnehmer (€)<br>
       <input type="text" inputmode="decimal" name="bu_alle" id="buAlle" value="{{ k.bu_alle|eur if k.bu_alle is not none else '' }}" placeholder="z. B. 50,00" style="width:140px"></label>
@@ -31,10 +31,25 @@
     </tr>
     {% endfor %}
   </table>
+  {% if cfg.korrektur %}
+  <h3 style="margin:18px 0 4px">Zugeordnete Sachbezüge prüfen</h3>
+  <p class="muted" style="font-size:13px;margin:0 0 6px">Automatisch über Dienstnehmer-Nr und Kostenstellen-Nr zugeordnet. Häkchen setzen, um einen Betrag von Hand zu korrigieren – der Handwert hat Vorrang (leer = 0,00).</p>
+  <table id="korrTab" style="max-width:900px">
+    <tr><th style="width:30px"></th><th>DN</th><th>Name</th><th>Kostenstelle</th><th class="n">zugeordnet</th><th class="n">korrigierter Betrag</th></tr>
+    {% for a in k.zuordnung_auto or [] %}{% set kv = korr.get(a.dn ~ '|' ~ a.kst) %}
+    <tr>
+      <td><input type="checkbox" class="ksel" name="ksel_{{ loop.index0 }}" value="1" {% if kv is not none %}checked{% endif %}></td>
+      <td>{{ a.dn }}</td><td>{{ a.name }}</td><td>{{ a.kst }} {{ a.bez }}</td><td class="n">{{ a.betrag|eur }}</td>
+      <td class="n"><input type="text" inputmode="decimal" class="kwert" name="kwert_{{ loop.index0 }}" autocomplete="off" style="width:110px;text-align:right"
+             value="{{ kv|eur if kv is not none else '' }}" placeholder="{{ a.betrag|eur }}" {% if kv is none %}disabled{% endif %}></td>
+    </tr>
+    {% else %}<tr><td colspan="6" class="muted">Keine Sachbezüge in der Datei.</td></tr>{% endfor %}
+  </table>
+  {% endif %}
   <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" name="formeln" value="1" {% if k.formeln %}checked{% endif %}>
     Excel mit Formeln ausgeben (Werte sind zusätzlich gespeichert)</label>
   <div class="flex" style="gap:10px;margin-top:10px">
-    <a class="btn sec" href="/kostenstellen-wb">Zurück</a>
+    <a class="btn sec" href="{{ cfg.pfad }}">Zurück</a>
     <button type="submit" id="wbStart">Berechnen</button>
   </div>
 </form>
@@ -61,6 +76,11 @@
     document.getElementById('wbAlle').addEventListener('click', () => setzen(true));
     document.getElementById('wbKeine').addEventListener('click', () => setzen(false));
     zaehlen();
+    document.querySelectorAll('#korrTab tr').forEach(tr => {
+      const c = tr.querySelector('.ksel'); if (!c) return;
+      const f = () => { const i = tr.querySelector('.kwert'); i.disabled = !c.checked; tr.style.background = c.checked ? '#fdf1ef' : ''; if (c.checked && !i.value) i.value = i.placeholder; };
+      c.addEventListener('change', f); f();
+    });
     document.getElementById('wbForm').addEventListener('submit', () => { const b = document.getElementById('wbStart'); b.disabled = true; b.textContent = 'Wird berechnet …'; });
   })();
 </script>

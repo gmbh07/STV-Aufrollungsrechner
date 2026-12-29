@@ -2,9 +2,9 @@
 {% block content %}
 {% if fehler %}<div class="card" style="border-left:5px solid #c62828;padding:10px 16px;color:#c62828"><strong>{{ fehler }}</strong></div>{% endif %}
 <div class="card">
-  <h2>Kostenstellenliste WB – Sachbezug, Bezugsumwandlung und Firmenradl</h2>
-  <p class="muted" style="font-size:13px;margin-top:-6px">Excel-Export „Kostenstellenliste Wirtschaftsbereich“ hochladen. Der Sachbezug wird wie bei der Kostenstellenliste über Kostenstellen-Nr und Dienstnehmer-Nr zugeordnet. Danach wählst du die Dienstnehmer aus, bei denen <strong>Bezugsumwandlung</strong> und <strong>Firmenradl</strong> abgezogen werden.</p>
-  <form id="ksForm" method="post" action="/kostenstellen-wb" enctype="multipart/form-data">
+  <h2>{{ cfg.titel }} – Sachbezug, Bezugsumwandlung und Firmenradl</h2>
+  <p class="muted" style="font-size:13px;margin-top:-6px">{% if art == 'jahr' %}Excel-Export „Kostenstellenliste nach Dienstnehmer“ hochladen. Der Sachbezug wird über Dienstnehmer-Nr und Kostenstellen-Nr der passenden Zeile des Dienstnehmers zugeordnet und lässt sich danach von Hand korrigieren.{% else %}Excel-Export „Kostenstellenliste Wirtschaftsbereich“ hochladen. Der Sachbezug wird wie bei der Kostenstellenliste über Kostenstellen-Nr und Dienstnehmer-Nr zugeordnet.{% endif %} Danach wählst du die Dienstnehmer aus, bei denen <strong>Bezugsumwandlung</strong> und <strong>Firmenradl</strong> abgezogen werden.</p>
+  <form id="ksForm" method="post" action="{{ cfg.pfad }}" enctype="multipart/form-data">
     <label class="dz" data-for="ksDatei" style="max-width:520px">
       <input id="ksDatei" type="file" name="datei" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden required>
       <span class="dzt">Excel-Datei (.xlsx) hierher ziehen oder klicken</span>
@@ -20,14 +20,14 @@
 <div class="card" {% if k.id == neu %}style="border:2px solid #2e7d32"{% endif %}>
   <div class="flex" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
     <div><h2 style="margin:0">{{ k.original }}</h2>
-      <span class="muted" style="font-size:12px">erstellt {{ k.erstellt|replace('T', ' ') }}{% if k.benutzer %} von {{ k.benutzer }}{% endif %}{% if k.status == 'fertig' %} · {{ k.kostenstellen }} Kostenstellen · {{ k.zusatz|length }} DN mit Bezugsumwandlung/Firmenradl · Excel {{ 'mit Formeln' if k.formeln else 'mit festen Werten' }}{% endif %}</span></div>
+      <span class="muted" style="font-size:12px">erstellt {{ k.erstellt|replace('T', ' ') }}{% if k.benutzer %} von {{ k.benutzer }}{% endif %}{% if k.status == 'fertig' %} · {{ k.kostenstellen }} {{ 'Dienstnehmer' if art == 'jahr' else 'Kostenstellen' }}{% if k.korrektur %} · {{ k.korrektur|length }} Sachbezug von Hand korrigiert{% endif %} · {{ k.zusatz|length }} DN mit Bezugsumwandlung/Firmenradl · Excel {{ 'mit Formeln' if k.formeln else 'mit festen Werten' }}{% endif %}</span></div>
     <div style="white-space:nowrap">
       {% if k.status == 'fertig' %}
-      <a class="btn vs" href="/kostenstellen-wb/{{ k.id }}/{{ k.pdf }}" data-vorschau="/kostenstellen-wb/{{ k.id }}/{{ k.pdf }}" data-titel="{{ k.original }} – WB">👁 Vorschau</a>
-      <a class="btn xl" href="/kostenstellen-wb/{{ k.id }}/{{ k.xlsx }}">⬇ Excel</a>
-      <a class="btn pdf" href="/kostenstellen-wb/{{ k.id }}/{{ k.pdf }}">⬇ PDF</a>
+      <a class="btn vs" href="{{ cfg.pfad }}/{{ k.id }}/{{ k.pdf }}" data-vorschau="{{ cfg.pfad }}/{{ k.id }}/{{ k.pdf }}" data-titel="{{ k.original }} – {{ cfg.titel }}">👁 Vorschau</a>
+      <a class="btn xl" href="{{ cfg.pfad }}/{{ k.id }}/{{ k.xlsx }}">⬇ Excel</a>
+      <a class="btn pdf" href="{{ cfg.pfad }}/{{ k.id }}/{{ k.pdf }}">⬇ PDF</a>
       {% endif %}
-      <a class="btn" href="/kostenstellen-wb/{{ k.id }}">{{ '✎ Auswahl ändern' if k.status == 'fertig' else '➜ Dienstnehmer auswählen' }}</a>
+      <a class="btn" href="{{ cfg.pfad }}/{{ k.id }}">{{ '✎ Auswahl ändern' if k.status == 'fertig' else '➜ Dienstnehmer auswählen' }}</a>
     </div>
   </div>
   {% if k.status == 'fertig' %}
@@ -43,6 +43,7 @@
   {% for w in k.warnungen %}<div style="font-size:13px;color:#a15c00">⚠ {{ w }}</div>{% endfor %}
   {% if k.zusatz %}
   <details style="margin-top:8px"{% if k.id == neu %} open{% endif %}>
+    {% if k.korrektur %}<div style="font-size:13px;margin-top:6px">✎ Sachbezug von Hand korrigiert: {% for c in k.korrektur %}DN {{ c.dn }} / KST {{ c.kst }}: {{ c.betrag|eur }} (statt {{ c.auto|eur }}){% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
     <summary style="cursor:pointer;font-size:13px">Bezugsumwandlung und Firmenradl ({{ k.zusatz|length }} DN)</summary>
     <table style="margin-top:6px;max-width:640px">
       <tr><th>DN</th><th>Name</th><th>Kostenstelle</th><th class="n">Bezugsumwandlung</th><th class="n">Firmenradl</th></tr>
@@ -53,11 +54,11 @@
   {% else %}
   <p style="color:#a15c00;font-size:13px">Noch nicht berechnet – Dienstnehmer-Auswahl offen.</p>
   {% endif %}
-  <form method="post" action="/kostenstellen-wb/{{ k.id }}/loeschen" style="margin-top:8px" onsubmit="return confirm('Diese Kostenstellenliste löschen?')">
+  <form method="post" action="{{ cfg.pfad }}/{{ k.id }}/loeschen" style="margin-top:8px" onsubmit="return confirm('Diese Kostenstellenliste löschen?')">
     <button class="sec" type="submit" style="font-size:12px;padding:3px 10px">Löschen</button></form>
 </div>
 {% else %}
-<div class="card"><p class="muted">Noch keine Kostenstellenliste WB verarbeitet.</p></div>
+<div class="card"><p class="muted">Noch keine {{ cfg.titel }} verarbeitet.</p></div>
 {% endfor %}
 
 <script>

@@ -635,7 +635,8 @@ def fruehere(art: str = "archiv") -> list[dict]:
             rel = meta.parent.relative_to(p).as_posix()          # kostenstellen/<id>
             if not mk.get("xlsx"):
                 continue
-            berichte[rel] = {"titel": f"Kostenstellenliste{' WB' if mk.get('art') == 'wb' else ''}: {mk.get('original', '')}",
+            zus = {"wb": " WB", "jahr": " - Jährlich"}.get(mk.get("art", ""), "")
+            berichte[rel] = {"titel": f"Kostenstellenliste{zus}: {mk.get('original', '')}",
                              "xlsx": f"{rel}/{mk['xlsx']}", "pdf": f"{rel}/{mk['pdf']}"}
         out.append({"name": p.name, "erstellt": info.get("erstellt", ""), "monate": info.get("monate", []),
                     "berichte": list(berichte.values()),

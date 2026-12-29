@@ -98,6 +98,30 @@ class Ergebnis:
     def gesamt_inkl(self) -> float:
         return round(self.betrag + self.sachbezug - self.bu - self.fr, 2)
 
+    def nach_stellen(self) -> list[dict]:
+        """Summen über alle Dienstnehmer, getrennt nach 4- und 5-stelligen Kostenstellennummern
+        (andere Längen als eigene Zeile, damit die Teilsummen die Gesamtsumme ergeben)."""
+        gruppen: dict = {}
+        for d in self.dienstnehmer:
+            for p in d.posten:
+                n = len(p.kst) if p.kst.isdigit() else 0
+                key = n if n in (4, 5) else "andere"
+                g = gruppen.setdefault(key, {"betrag": 0.0, "sb": 0.0, "bu": 0.0, "fr": 0.0, "kst": set()})
+                g["betrag"] += p.betrag; g["sb"] += p.sb; g["bu"] += p.bu; g["fr"] += p.fr
+                g["kst"].add(p.kst)
+        out = []
+        for key in (4, 5, "andere"):
+            if key == "andere" and key not in gruppen:
+                continue
+            g = gruppen.get(key, {"betrag": 0.0, "sb": 0.0, "bu": 0.0, "fr": 0.0, "kst": set()})
+            b, sb, bu, fr = (round(g[x], 2) for x in ("betrag", "sb", "bu", "fr"))
+            out.append({"stellen": key, "text": (f"Summe Kostenstellen {key}-stellig" if key != "andere"
+                                                 else "Summe Kostenstellen mit anderer Nummer (" +
+                                                 ", ".join(sorted(g["kst"])) + ")"),
+                        "betrag": b, "sachbezug": sb, "summe": round(b + sb, 2), "bu": bu, "fr": fr,
+                        "end": round(b + sb - bu - fr, 2), "anzahl": len(g["kst"])})
+        return out
+
 
 def _finde_blaetter(wb):
     liste = sach = gesamt = None
@@ -370,7 +394,25 @@ def _schreiben(wb, ws_alt, e: Ergebnis, formeln: bool):
         x.c(r, c, v, f="+".join(f"{col}{y}" for y in summen) or "0", fmt=NUM, b=True, sz=9.5)
     x.oben(r, Side(style="medium", color="000000"))
     ws.row_dimensions[r].height = 18
-    x.r += 2
+    x.r += 1
+    # Teilsummen nach Länge der Kostenstellennummer (4-/5-stellig)
+    erste = min((p.zeile for d in e.dienstnehmer for p in d.posten), default=r)
+    letzte = max((p.zeile for d in e.dienstnehmer for p in d.posten), default=r)
+    for g in e.nach_stellen():
+        rr = x.r
+        x.c(rr, 1, g["text"] + f" – {g['anzahl']} KST", sz=9, i=True)
+        x.verbinden(rr, 1, 2)
+        A = f"$A${erste}:$A${letzte}"
+        for c, v in enumerate((g["betrag"], g["sachbezug"], g["summe"], g["bu"], g["fr"], g["end"]), 3):
+            col = "CDEFGH"[c - 3]
+            if g["stellen"] in (4, 5):
+                f = f'SUMPRODUCT(--(LEN({A}&"")={g["stellen"]}),--ISNUMBER({A}),{col}${erste}:{col}${letzte})'
+            else:
+                f = None
+            x.c(rr, c, v, f=f, fmt=NUM, sz=9, i=True)
+        x.unten(rr)
+        x.r += 1
+    x.r += 1
     zus = " abzgl. nicht einbez. DN" if e.ausgenommen else ""
     zeilen = []
     if e.gesamt_liste is not None:
@@ -494,6 +536,13 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                              ("SPAN", (0, 0), (1, 0)), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                              ("LINEABOVE", (0, 0), (-1, 0), 1.2, colors.black)]))
     story.append(tot)
+    teil = Table([[Paragraph(g["text"] + f" – {g['anzahl']} KST", st_l), "", fmt(g["betrag"]), fmt(g["sachbezug"]),
+                   fmt(g["summe"]), fmt(g["bu"]), fmt(g["fr"]), fmt(g["end"])] for g in e.nach_stellen()], colWidths=w)
+    teil.setStyle(TableStyle([("FONT", (0, 0), (-1, -1), F, 8.5), ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                              ("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#cccccc"))]
+                             + [("SPAN", (0, i), (1, i)) for i in range(len(e.nach_stellen()))]))
+    story.append(teil)
     zl = []
     zus = " abzgl. nicht einbez. DN" if e.ausgenommen else ""
     if e.gesamt_liste is not None:

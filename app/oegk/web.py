@@ -600,6 +600,7 @@ async def wb_berechnen(request: Request):
               "betrag": e.betrag, "sachbezug": e.sachbezug, "summe": round(e.betrag + e.sachbezug, 2),
               "bu": e.bu, "fr": e.fr, "gesamt_inkl": e.gesamt_inkl, "kontrollen": kontrollen,
               "warnungen": e.warnungen,
+              "nach_stellen": e.nach_stellen() if hasattr(e, "nach_stellen") else [],
               "zuordnung": [{"kst": k.nr, "name": k.name, "dn": d.dn, "dn_name": d.name, "betrag": d.sachbezug}
                             for k in e.kostenstellen for d in k.dn if d.sachbezug] if hasattr(e, "kostenstellen") else
                            [{"kst": p.kst, "name": p.bez, "dn": d.dn, "dn_name": d.name, "betrag": p.sb}

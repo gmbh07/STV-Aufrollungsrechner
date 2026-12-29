@@ -522,7 +522,7 @@ async def wb_auswahl(request: Request):
     m["id"] = kid
     gewaehlt = {z["dn"]: z for z in m.get("zusatz") or []}
     korr = {f'{k["dn"]}|{k["kst"]}': k["betrag"] for k in m.get("korrektur") or [] if not k.get("aus")}
-    aus = {f'{k["dn"]}|{k["kst"]}' for k in m.get("korrektur") or [] if k.get("aus")}
+    aus = {a["dn"] for a in m.get("ausgenommen") or []}
     return render("kostenstellen_wb_auswahl.html", k=m, gewaehlt=gewaehlt, korr=korr, aus=aus, art=art, cfg=ARTEN[art],
                   fehler=request.query_params.get("f"))
 
@@ -551,12 +551,11 @@ async def wb_berechnen(request: Request):
                            "bu": bu_hand if bu_hand is not None else (bu_alle or 0.0),
                            "bu_hand": bu_hand is not None, "fr": fr or 0.0})
         korrektur = []
+        ausnehmen = [d["dn"] for d in m["dienstnehmer"] if cfg["korrektur"] and form.get(f"dnaus_{d['dn']}") == "1"]
+        zusatz = [z for z in zusatz if z["dn"] not in ausnehmen]
         if cfg["korrektur"]:
             for i, a in enumerate(m.get("zuordnung_auto") or []):
-                if form.get(f"kaus_{i}") == "1":
-                    korrektur.append({"dn": a["dn"], "name": a["name"], "kst": a["kst"], "betrag": 0.0,
-                                      "auto": a["betrag"], "aus": True})
-                elif form.get(f"ksel_{i}") == "1":
+                if form.get(f"ksel_{i}") == "1":
                     v = _betrag(form.get(f"kwert_{i}"))
                     korrektur.append({"dn": a["dn"], "name": a["name"], "kst": a["kst"],
                                       "betrag": v if v is not None else 0.0, "auto": a["betrag"]})
@@ -568,7 +567,7 @@ async def wb_berechnen(request: Request):
         if alt and (ziel / alt).is_file():
             (ziel / alt).unlink()
     try:
-        extra = {"korrektur": korrektur} if cfg["korrektur"] else {}
+        extra = {"korrektur": korrektur, "ausnehmen": ausnehmen} if cfg["korrektur"] else {}
         e = mod.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf",
                           formeln=formeln, zusatz=zusatz, **extra)
     except Exception as ex:  # noqa: BLE001
@@ -576,13 +575,18 @@ async def wb_berechnen(request: Request):
         msg = str(ex) if isinstance(ex, ValueError) else f"Berechnung fehlgeschlagen ({ex.__class__.__name__})."
         return RedirectResponse(f"{cfg['pfad']}/{kid}?f=" + quote(msg), 303)
     kontrollen = []
+    ab, asb = getattr(e, "aus_betrag", 0.0), getattr(e, "aus_sachbezug", 0.0)
+    zus = " abzüglich nicht einbezogene DN" if getattr(e, "ausgenommen", None) else ""
     if e.gesamt_liste is not None:
-        kontrollen.append({"text": "Betrag lt. „Kostenstellenliste Gesamt“", "soll": e.gesamt_liste, "ist": e.betrag})
+        kontrollen.append({"text": "Betrag lt. „Kostenstellenliste Gesamt“" + zus, "soll": round(e.gesamt_liste - ab, 2),
+                           "ist": e.betrag})
     if e.sachbezug_liste is not None:
-        kontrollen.append({"text": "Sachbezug lt. „Kostenstellen Sachbezug“", "soll": e.sachbezug_liste, "ist": e.sachbezug})
+        kontrollen.append({"text": "Sachbezug lt. „Kostenstellen Sachbezug“" + zus, "soll": round(e.sachbezug_liste - asb, 2),
+                           "ist": e.sachbezug})
     m.update({"status": "fertig", "xlsx": f"{stem}.xlsx", "pdf": f"{stem}.pdf", "formeln": formeln,
               "berechnet": datetime.now().isoformat(timespec="seconds"), "benutzer": request.state.user["name"],
               "bu_alle": bu_alle, "zusatz": zusatz, "korrektur": korrektur,
+              "ausgenommen": [{k: v for k, v in a.items() if k != "zeilen"} for a in getattr(e, "ausgenommen", [])],
               "kostenstellen": len(e.kostenstellen) if hasattr(e, "kostenstellen") else len(e.dienstnehmer),
               "betrag": e.betrag, "sachbezug": e.sachbezug, "summe": round(e.betrag + e.sachbezug, 2),
               "bu": e.bu, "fr": e.fr, "gesamt_inkl": e.gesamt_inkl, "kontrollen": kontrollen,

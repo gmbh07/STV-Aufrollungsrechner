@@ -61,6 +61,15 @@ class Ergebnis:
     warnungen: list
     bezug: dict
     zusatz: list = field(default_factory=list)
+    ausgenommen: list = field(default_factory=list)   # [{"dn","name","betrag","sachbezug","zeilen"}]
+
+    @property
+    def aus_betrag(self) -> float:
+        return round(sum(a["betrag"] for a in self.ausgenommen), 2)
+
+    @property
+    def aus_sachbezug(self) -> float:
+        return round(sum(a["sachbezug"] for a in self.ausgenommen), 2)
 
     def _s(self, attr) -> float:
         return round(sum(getattr(p, attr) for d in self.dienstnehmer for p in d.posten), 2)
@@ -151,12 +160,27 @@ def _lies_liste(ws):
                  "bez": i_bez, "total_zeile": total_zeile, "total": total}
 
 
-def auswerten(pfad: Path):
+def auswerten(pfad: Path, ausnehmen=()):
     wb = openpyxl.load_workbook(pfad)
     ws_l, ws_s, ws_g = _finde_blaetter(wb)
     dns, lay = _lies_liste(ws_l)
     posten, sach_summe, bezug = _lies_sachbezug(ws_s)
     warn = []
+    aus = {str(x) for x in ausnehmen}
+    ausgenommen = []
+    if aus:
+        for d in [d for d in dns if d.dn in aus]:
+            ausgenommen.append({"dn": d.dn, "name": d.name, "betrag": round(sum(p.betrag for p in d.posten), 2),
+                                "sachbezug": 0.0, "zeilen": [p.zeile for p in d.posten] + [d.summen_zeile]})
+        dns = [d for d in dns if d.dn not in aus]
+        for s in posten:
+            if s["dn"] in aus:
+                a = next((a for a in ausgenommen if a["dn"] == s["dn"]), None)
+                if a is None:
+                    a = {"dn": s["dn"], "name": s["name"], "betrag": 0.0, "sachbezug": 0.0, "zeilen": []}
+                    ausgenommen.append(a)
+                a["sachbezug"] = round(a["sachbezug"] + s["betrag"], 2)
+        posten = [s for s in posten if s["dn"] not in aus]
     by_dn = {d.dn: d for d in dns}
     kst_namen = {p.kst: p.bez for d in dns for p in d.posten if p.bez}
     for s in posten:
@@ -179,8 +203,9 @@ def auswerten(pfad: Path):
     g_wert, g_zelle = _lies_gesamt(ws_g)
     if g_wert is None and lay["total"] is not None:
         g_wert = lay["total"]
-    e = Ergebnis(dns, sach_summe, g_wert, warn, {"sach": bezug, "gesamt": g_zelle, "layout": lay})
-    if sach_summe is not None and abs(e.sachbezug_auto - sach_summe) >= 0.005:
+    e = Ergebnis(dns, sach_summe, g_wert, warn, {"sach": bezug, "gesamt": g_zelle, "layout": lay},
+                 ausgenommen=sorted(ausgenommen, key=lambda a: (len(a["dn"]), a["dn"])))
+    if sach_summe is not None and abs(e.sachbezug_auto + e.aus_sachbezug - sach_summe) >= 0.005:
         warn.append("Summe der Sachbezüge weicht von der Summenzeile auf dem Sachbezug-Blatt ab.")
     return wb, ws_l, e
 
@@ -217,10 +242,25 @@ def kostenstellen_liste(pfad: Path) -> list[dict]:
 
 
 def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: Optional[list] = None,
-              korrektur: Optional[list] = None) -> Ergebnis:
-    """zusatz: [{"dn","name","kst","bu","fr"}]; korrektur: [{"dn","kst","betrag"}] (Sachbezug von Hand)."""
-    wb, ws, e = auswerten(pfad)
+              korrektur: Optional[list] = None, ausnehmen=()) -> Ergebnis:
+    """zusatz: [{"dn","name","kst","bu","fr"}]; korrektur: [{"dn","kst","betrag"}] (Sachbezug von Hand);
+    ausnehmen: DN-Nummern, die komplett herausfallen (Zeilen werden entfernt, Kontrollen bereinigt)."""
+    wb, ws, e = auswerten(pfad, ausnehmen)
     lay = e.bezug["layout"]
+    aus = {a["dn"] for a in e.ausgenommen}
+    korrektur = [k for k in korrektur or [] if str(k["dn"]) not in aus]
+    zusatz = [z for z in zusatz or [] if str(z["dn"]) not in aus]
+    # Zeilen ausgenommener Dienstnehmer entfernen (von unten nach oben) und Zeilennummern nachziehen
+    for r in sorted({z for a in e.ausgenommen for z in a["zeilen"] if z}, reverse=True):
+        ws.delete_rows(r)
+        for d in e.dienstnehmer:
+            if d.summen_zeile > r:
+                d.summen_zeile -= 1
+            for p in d.posten:
+                if p.zeile > r:
+                    p.zeile -= 1
+        if lay["total_zeile"] and lay["total_zeile"] > r:
+            lay["total_zeile"] -= 1
     by_dn = {d.dn: d for d in e.dienstnehmer}
     kst_namen = {p.kst: p.bez for d in e.dienstnehmer for p in d.posten if p.bez}
 
@@ -389,6 +429,12 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
                       (q + sb["summe"]) if sb.get("summe") else None))
     for text, soll, col, ref in kontr:
         ist = e.betrag if col == cB else e.sachbezug
+        abzug = e.aus_betrag if col == cB else e.aus_sachbezug
+        if e.ausgenommen and abzug:
+            from .compare import fmt as _fmt
+            text += f" abzüglich nicht einbezogene DN ({', '.join(a['dn'] for a in e.ausgenommen)}): {_fmt(abzug)}"
+            soll = round(soll - abzug, 2)
+            ref = f"{ref}-{abzug!r}" if ref else None
         ok = abs(soll - ist) < 0.005
         ws.cell(r, 1).value = f"Kontrolle: {text}" + (" (Sachbezug korrigiert/nicht einbezogen)" if col == cS and
                                                       abs(e.sachbezug - e.sachbezug_auto) >= 0.005 else "")
@@ -400,6 +446,21 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True, zusatz: O
         setze(ws.cell(r, c_sb), f'IF(ROUND({col}{r_g}-{cB}{r},2)=0,"OK","Differenz")', "OK" if ok else "Differenz")
         ws.cell(r, c_sb).font = Font(b=True, color="1E7B34" if ok else "B3261E")
         r += 1
+    if e.ausgenommen:
+        r += 1
+        ws.cell(r, 1).value = "Nicht einbezogene Dienstnehmer (komplett herausgenommen)"
+        ws.cell(r, 1).font = Font(b=True, color="808080")
+        r += 1
+        for a in e.ausgenommen:
+            ws.cell(r, 1).value = int(a["dn"]) if a["dn"].isdigit() else a["dn"]
+            ws.cell(r, 2).value = a["name"]
+            ws.cell(r, i_b).value = a["betrag"]
+            ws.cell(r, c_sb).value = a["sachbezug"]
+            for c in (1, 2, i_b, c_sb):
+                ws.cell(r, c).font = Font(i=True, color="808080")
+            for c in (i_b, c_sb):
+                ws.cell(r, c).number_format = "#,##0.00"
+            r += 1
     # Übersicht Bezugsumwandlung/Firmenradl und Endsumme
     r += 1
     ws.cell(r, 1).value = "Bezugsumwandlung und Firmenradl (Übersicht)"
@@ -532,10 +593,11 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                              ("LINEABOVE", (0, 0), (-1, 0), 1.2, colors.black)]))
     story.append(tot)
     zl = []
+    zus = " abzgl. nicht einbez. DN" if e.ausgenommen else ""
     if e.gesamt_liste is not None:
-        zl.append(("Kontrolle Betrag lt. „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag))
+        zl.append(("Kontrolle Betrag lt. „Kostenstellenliste Gesamt“" + zus, round(e.gesamt_liste - e.aus_betrag, 2), e.betrag))
     if e.sachbezug_liste is not None:
-        zl.append(("Kontrolle Sachbezug lt. „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug))
+        zl.append(("Kontrolle Sachbezug lt. „Kostenstellen Sachbezug“" + zus, round(e.sachbezug_liste - e.aus_sachbezug, 2), e.sachbezug))
     if zl:
         kt = Table([[t_, "", fmt(s), "OK" if abs(s - i) < 0.005 else f"Diff. {fmt(i - s)}", "", "", "", ""]
                     for t_, s, i in zl], colWidths=w)
@@ -569,6 +631,11 @@ def _pdf(e: Ergebnis, pdf: Path) -> None:
                            ("LINEABOVE", (0, 3), (-1, 3), 1.2, colors.black)]))
     story.append(KeepTogether([Spacer(1, 5 * mm), Paragraph("Bezugsumwandlung und Firmenradl", st_k),
                                Spacer(1, 1 * mm), t, Spacer(1, 3 * mm), g]))
+    if e.ausgenommen:
+        story.append(Spacer(1, 2 * mm))
+        story.append(Paragraph("Nicht einbezogene Dienstnehmer (komplett herausgenommen): " + "; ".join(
+            f"DN {a['dn']} {a['name']} (Betrag {fmt(a['betrag'])}, Sachbezug {fmt(a['sachbezug'])})"
+            for a in e.ausgenommen), ParagraphStyle("a", parent=st_s, textColor=colors.HexColor("#666666"))))
     for wtxt in e.warnungen:
         story.append(Paragraph("⚠ " + wtxt, ParagraphStyle("w", parent=st_s, textColor=colors.HexColor("#A15C00"))))
     erstellt = f"Erstellt {datetime.now():%d.%m.%Y %H:%M}"

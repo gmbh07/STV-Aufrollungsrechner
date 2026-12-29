@@ -10,6 +10,8 @@
       <span class="dzt">Excel-Datei (.xlsx) hierher ziehen oder klicken</span>
       <ul class="dzl"></ul>
     </label>
+    <label style="display:block;margin-top:8px;font-size:13px"><input type="checkbox" name="formeln" value="1" checked>
+      Excel mit Formeln ausgeben (Sachbezug per SUMMEWENNS aus dem Sachbezug-Blatt, Summen und Kontrollen als Formeln – Werte sind zusätzlich gespeichert)</label>
     <button type="submit" id="ksStart" style="margin-top:10px" disabled>Sachbezug zuordnen</button>
   </form>
 </div>
@@ -18,7 +20,7 @@
 <div class="card" {% if k.id == neu %}style="border:2px solid #2e7d32"{% endif %}>
   <div class="flex" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
     <div><h2 style="margin:0">{{ k.original }}</h2>
-      <span class="muted" style="font-size:12px">erstellt {{ k.erstellt|replace('T', ' ') }}{% if k.benutzer %} von {{ k.benutzer }}{% endif %} · {{ k.kostenstellen }} Kostenstellen</span></div>
+      <span class="muted" style="font-size:12px">erstellt {{ k.erstellt|replace('T', ' ') }}{% if k.benutzer %} von {{ k.benutzer }}{% endif %} · {{ k.kostenstellen }} Kostenstellen · Excel {{ 'mit Formeln' if k.formeln else 'mit festen Werten' }}</span></div>
     <div style="white-space:nowrap">
       <a class="btn vs" href="/kostenstellen/{{ k.id }}/{{ k.pdf }}" data-vorschau="/kostenstellen/{{ k.id }}/{{ k.pdf }}" data-titel="{{ k.original }} – inkl. Sachbezug">👁 Vorschau</a>
       <a class="btn xl" href="/kostenstellen/{{ k.id }}/{{ k.xlsx }}">⬇ Excel</a>

@@ -50,6 +50,7 @@ class Ergebnis:
     gesamt_liste: Optional[float]
     warnungen: list
     nicht_zugeordnet: list
+    bezug: dict = field(default_factory=dict)   # Zellbezüge der Quellblätter für Formeln
 
     @property
     def betrag(self) -> float:
@@ -132,32 +133,37 @@ def _lies_sachbezug(ws):
     i_dn, i_name = sp.get("Dienstnehmer-Nr", 0), sp.get("Name vollständig", 1)
     i_la, i_kst, i_b = sp.get("Lohnart-Nr"), sp["Kostenstellen-Nr"], sp["Betrag"]
     posten, summe = [], None
+    from openpyxl.utils import get_column_letter as gcl
+    bezug = {"blatt": ws.title, "dn": gcl(i_dn + 1), "kst": gcl(i_kst + 1), "betrag": gcl(i_b + 1),
+             "von": r0 + 1, "bis": r0 + 1, "summe": None}
     for row in ws.iter_rows(min_row=r0 + 1):
         dn, b = row[i_dn].value, _num(row[i_b].value)
         if dn in (None, ""):
             if b is not None:
                 summe = b
+                bezug["summe"] = row[i_b].coordinate
             continue
+        bezug["bis"] = row[0].row
         posten.append({"dn": _nr(dn), "name": str(row[i_name].value or "").strip(), "kst": _nr(row[i_kst].value),
                        "lohnart": _nr(row[i_la].value) if i_la is not None else "", "betrag": b or 0.0})
-    return posten, summe
+    return posten, summe, bezug
 
 
-def _lies_gesamt(ws) -> Optional[float]:
+def _lies_gesamt(ws):
     if ws is None:
-        return None
-    letzte = None
+        return None, None
+    letzte = zelle = None
     for row in ws.iter_rows():
         if row[0].value in (None, "") and len(row) > 2 and _num(row[2].value) is not None:
-            letzte = _num(row[2].value)
-    return letzte
+            letzte, zelle = _num(row[2].value), row[2].coordinate
+    return letzte, (ws.title, zelle) if zelle else None
 
 
 def auswerten(pfad: Path):
     wb = openpyxl.load_workbook(pfad)
     ws_l, ws_s, ws_g = _finde_blaetter(wb)
     kst = _lies_liste(ws_l)
-    posten, sach_summe = _lies_sachbezug(ws_s)
+    posten, sach_summe, bezug = _lies_sachbezug(ws_s)
     warn, offen = [], []
     by_nr = {k.nr: k for k in kst}
     for p in posten:
@@ -176,13 +182,18 @@ def auswerten(pfad: Path):
     for k in kst:
         if abs(round(sum(d.betrag for d in k.dn), 2) - k.summe_liste) >= 0.005:
             warn.append(f"Kostenstelle {k.nr}: Summe der DN-Beträge weicht von der Summenzeile der Liste ab.")
-    e = Ergebnis(kst, round(sum(p["betrag"] for p in posten), 2), sach_summe, _lies_gesamt(ws_g), warn, offen)
+    g_wert, g_zelle = _lies_gesamt(ws_g)
+    e = Ergebnis(kst, round(sum(p["betrag"] for p in posten), 2), sach_summe, g_wert, warn, offen,
+                 {"sach": bezug, "gesamt": g_zelle})
     if e.sachbezug_liste is not None and abs(e.sachbezug_summe - e.sachbezug_liste) >= 0.005:
         warn.append("Summe der Sachbezüge weicht von der Summenzeile auf dem Sachbezug-Blatt ab.")
     return wb, ws_l, e
 
 
-def ergaenzen(pfad: Path, xlsx: Path, pdf: Path) -> Ergebnis:
+def ergaenzen(pfad: Path, xlsx: Path, pdf: Path, formeln: bool = True) -> Ergebnis:
+    """formeln=True: Sachbezug (SUMMEWENNS auf das Sachbezug-Blatt), Summen und Kontrollen als Excel-Formeln;
+    die berechneten Werte werden mitgespeichert, damit Vorschauen und Programme ohne Neuberechnung
+    sie anzeigen (Excel rechnet beim Öffnen zusätzlich neu)."""
     wb, ws, e = auswerten(pfad)
     # ergänzte DN-Zeilen (nur Sachbezug) vor der Summenzeile einfügen – von unten nach oben
     for k in sorted(e.kostenstellen, key=lambda k: -k.summen_zeile):
@@ -210,49 +221,78 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path) -> Ergebnis:
         if rng.min_col == 1 and rng.max_col == 3:
             ws.unmerge_cells(str(rng))
             ws.merge_cells(start_row=rng.min_row, start_column=1, end_row=rng.max_row, end_column=5)
+    cache: dict = {}                              # Zelle -> berechneter Wert (wird in die Datei geschrieben)
+
+    def setze(zelle, formel, wert):
+        if formeln:
+            zelle.value = "=" + formel
+            cache[zelle.coordinate] = wert
+        else:
+            zelle.value = wert
+
+    sb = e.bezug.get("sach") or {}
+    q = "'" + sb.get("blatt", "").replace("'", "''") + "'!" if sb else ""
+    summen_zellen = []
     for k in e.kostenstellen:
         for c, titel in ((4, "Sachbezug"), (5, "Summe")):
             z = ws.cell(k.kopf_zeile, c)
             z._style = copy(ws.cell(k.kopf_zeile, 3)._style)
             z.value = titel
         for d in k.dn:
-            for c, v in ((4, d.sachbezug), (5, round(d.betrag + d.sachbezug, 2))):
-                z = ws.cell(d.zeile, c)
-                z._style = copy(ws.cell(d.zeile, 3)._style)
-                z.value = v
+            r = d.zeile
+            for c in (4, 5):
+                ws.cell(r, c)._style = copy(ws.cell(r, 3)._style)
+            if sb:
+                # Sachbezug = Summe der Zeilen auf dem Sachbezug-Blatt mit gleicher DN-Nr und Kostenstellen-Nr
+                rng = lambda col: f"{q}${col}${sb['von']}:${col}${sb['bis']}"
+                setze(ws.cell(r, 4), f'SUMIFS({rng(sb["betrag"])},{rng(sb["dn"])},A{r},{rng(sb["kst"])},""&$A${k.nr_zeile})',
+                      d.sachbezug)
+            else:
+                ws.cell(r, 4).value = d.sachbezug
+            setze(ws.cell(r, 5), f"C{r}+D{r}", round(d.betrag + d.sachbezug, 2))
             if d.sachbezug:
-                ws.cell(d.zeile, 4).font = Font(name=ws.cell(d.zeile, 3).font.name, sz=ws.cell(d.zeile, 3).font.sz, b=True)
+                ws.cell(r, 4).font = Font(name=ws.cell(r, 3).font.name, sz=ws.cell(r, 3).font.sz, b=True)
         s_b = round(sum(d.betrag for d in k.dn), 2)
         s_s = round(sum(d.sachbezug for d in k.dn), 2)
-        ws.cell(k.summen_zeile, 3).value = s_b
-        for c, v in ((4, s_s), (5, round(s_b + s_s, 2))):
-            z = ws.cell(k.summen_zeile, c)
-            z._style = copy(ws.cell(k.summen_zeile, 3)._style)
-            z.value = v
-        ws.cell(k.summen_zeile, 5).font = Font(name=ws.cell(k.summen_zeile, 3).font.name,
-                                               sz=ws.cell(k.summen_zeile, 3).font.sz, b=True)
+        rs, r1, r2 = k.summen_zeile, k.kopf_zeile + 1, k.summen_zeile - 1
+        for c, v in ((3, s_b), (4, s_s), (5, round(s_b + s_s, 2))):
+            z = ws.cell(rs, c)
+            z._style = copy(ws.cell(rs, 3)._style)
+            col = "CDE"[c - 3]
+            setze(z, f"SUM({col}{r1}:{col}{r2})", v)
+        ws.cell(rs, 5).font = Font(name=ws.cell(rs, 3).font.name, sz=ws.cell(rs, 3).font.sz, b=True)
+        summen_zellen.append(rs)
     # Gesamtsumme und Kontrolle
     r = ws.max_row + 2
     vorlage = e.kostenstellen[-1].summen_zeile if e.kostenstellen else 1
     ws.cell(r, 1).value = "Gesamt alle Kostenstellen"
     ws.cell(r, 1).font = Font(b=True, sz=12)
+    r_gesamt = r
     for c, v in ((3, e.betrag), (4, e.sachbezug), (5, round(e.betrag + e.sachbezug, 2))):
         z = ws.cell(r, c)
         z._style = copy(ws.cell(vorlage, 3)._style)
-        z.value = v
+        col = "CDE"[c - 3]
+        setze(z, "+".join(f"{col}{x}" for x in summen_zellen) or "0", v)
         z.font = Font(b=True, sz=12)
     r += 1
     kontrollen = []
     if e.gesamt_liste is not None:
-        kontrollen.append(("Betrag lt. Blatt „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag))
+        gz = e.bezug.get("gesamt")
+        kontrollen.append(("Betrag lt. Blatt „Kostenstellenliste Gesamt“", e.gesamt_liste, e.betrag, "C",
+                           ("'" + gz[0].replace("'", "''") + "'!" + gz[1]) if gz else None))
     if e.sachbezug_liste is not None:
-        kontrollen.append(("Sachbezug lt. Blatt „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug))
-    for text, soll, ist in kontrollen:
+        kontrollen.append(("Sachbezug lt. Blatt „Kostenstellen Sachbezug“", e.sachbezug_liste, e.sachbezug, "D",
+                           (q + sb["summe"]) if sb.get("summe") else None))
+    for text, soll, ist, col, ref in kontrollen:
         ok = abs(soll - ist) < 0.005
         ws.cell(r, 1).value = f"Kontrolle: {text}"
-        ws.cell(r, 3).value = soll
+        if ref:
+            setze(ws.cell(r, 3), ref, soll)
+        else:
+            ws.cell(r, 3).value = soll
         ws.cell(r, 3).number_format = "#,##0.00"
-        ws.cell(r, 4).value = "OK" if ok else f"Differenz {ist - soll:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        diff_txt = "OK" if ok else "Differenz"
+        setze(ws.cell(r, 4), f'IF(ROUND({col}{r_gesamt}-C{r},2)=0,"OK","Differenz")', diff_txt)
         ws.cell(r, 4).font = Font(b=True, color="1E7B34" if ok else "B3261E")
         r += 1
     for p in e.nicht_zugeordnet:
@@ -269,9 +309,43 @@ def ergaenzen(pfad: Path, xlsx: Path, pdf: Path) -> Ergebnis:
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     wb.active = wb.worksheets.index(ws)
+    if formeln:
+        from openpyxl.workbook.properties import CalcProperties
+        wb.calculation = CalcProperties(fullCalcOnLoad=True)
     wb.save(xlsx)
+    if formeln and cache:
+        _werte_einsetzen(xlsx, wb.worksheets.index(ws) + 1, cache)
     _pdf(e, pdf)
     return e
+
+
+def _werte_einsetzen(xlsx: Path, blatt_nr: int, cache: dict) -> None:
+    """Berechnete Werte der Formelzellen in die gespeicherte Datei schreiben (<v>…</v>)."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    name = f"xl/worksheets/sheet{blatt_nr}.xml"
+    with zipfile.ZipFile(xlsx) as z:
+        teile = {n: z.read(n) for n in z.namelist()}
+        infos = {i.filename: i for i in z.infolist()}
+    xml = teile[name].decode("utf-8")
+
+    def ersetze(m):
+        ref, attr, formel = m.group(1), m.group(2), m.group(3)
+        if ref not in cache:
+            return m.group(0)
+        v = cache[ref]
+        attr = re.sub(r'\s+t="[^"]*"', "", attr)
+        if isinstance(v, str):
+            return f'<c r="{ref}"{attr} t="str"><f>{formel}</f><v>{escape(v)}</v></c>'
+        return f'<c r="{ref}"{attr}><f>{formel}</f><v>{repr(float(v))}</v></c>'
+
+    xml = re.sub(r'<c r="([A-Z]+\d+)"([^>]*)><f>(.*?)</f><v\s*/?>(?:</v>)?</c>', ersetze, xml)
+    teile[name] = xml.encode("utf-8")
+    tmp = xlsx.with_suffix(".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, data in teile.items():
+            z.writestr(infos[n], data)
+    tmp.replace(xlsx)
 
 
 def _pdf(e: Ergebnis, pdf: Path) -> None:

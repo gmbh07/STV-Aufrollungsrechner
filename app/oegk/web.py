@@ -385,7 +385,8 @@ async def ks_upload(request: Request):
     (ziel / "eingabe.xlsx").write_bytes(data)
     stem = kostenstellen.dateiname(original)
     try:
-        e = kostenstellen.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf")
+        formeln = form.get("formeln") == "1"
+        e = kostenstellen.ergaenzen(ziel / "eingabe.xlsx", ziel / f"{stem}.xlsx", ziel / f"{stem}.pdf", formeln=formeln)
     except Exception as ex:  # noqa: BLE001 – Datei passt nicht zum erwarteten Aufbau
         log.warning("Kostenstellenliste %s: %s", original, ex)
         for x in ziel.iterdir():
@@ -401,7 +402,7 @@ async def ks_upload(request: Request):
     meta = {"original": original, "erstellt": datetime.now().isoformat(timespec="seconds"),
             "benutzer": request.state.user["name"], "xlsx": f"{stem}.xlsx", "pdf": f"{stem}.pdf",
             "kostenstellen": len(e.kostenstellen), "betrag": e.betrag, "sachbezug": e.sachbezug,
-            "summe": round(e.betrag + e.sachbezug, 2), "kontrollen": kontrollen, "warnungen": e.warnungen,
+            "summe": round(e.betrag + e.sachbezug, 2), "kontrollen": kontrollen, "formeln": formeln, "warnungen": e.warnungen,
             "zuordnung": [{"kst": k.nr, "name": k.name, "dn": d.dn, "dn_name": d.name, "betrag": d.sachbezug}
                           for k in e.kostenstellen for d in k.dn if d.sachbezug]}
     (ziel / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
